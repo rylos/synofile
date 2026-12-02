@@ -45,7 +45,9 @@ export function openMenu(x, y, items) {
   for (const item of items) {
     if (!item) continue;
     if (item === "-") {
-      menu.append(document.createElement("hr"));
+      // no separator first, after a title or after another one
+      const last = menu.lastElementChild;
+      if (last && last.tagName !== "HR" && !last.classList.contains("mlabel")) menu.append(document.createElement("hr"));
       continue;
     }
     if (item.title) {
@@ -62,6 +64,7 @@ export function openMenu(x, y, items) {
     menu.append(b);
     buttons.push(b);
   }
+  if (menu.lastElementChild?.tagName === "HR") menu.lastElementChild.remove();
   menu.hidden = false;
   const r = menu.getBoundingClientRect();
   menu.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 6)) + "px";

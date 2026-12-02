@@ -1,3 +1,7 @@
+v0.9.7
+- NEW — One order for the right-click menu of files and folders: Open, then the clipboard (Cut, Copy, Paste into: the order of the keys X C V), then Copy to / Move to, then Organize (Rename, Compress, Extract, Add to favorites), then the tools (size, space, duplicates, checksum, paths, Open in File Station). Delete and Delete permanently are now at the bottom, apart, just above Properties, so a slip of the mouse after Rename no longer throws a file away.
+- Menus never show two separators in a row, or one at the end, when a group has nothing for the item.
+
 v0.9.6
 - Folder names are a little lighter (semibold instead of bold): on a dark background their letters no longer fill in, and they still stand out from the files.
 
