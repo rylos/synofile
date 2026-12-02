@@ -1,3 +1,6 @@
+v0.9.6
+- Folder names are a little lighter (semibold instead of bold): on a dark background their letters no longer fill in, and they still stand out from the files.
+
 v0.9.5
 - Safer with servers (SMB, SFTP):
   - A name a server lists can no longer lead a copy outside the destination folder.

@@ -324,7 +324,7 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 }
 
 /* eza colours: names, permissions, sizes, dates */
-.ez-dir { color: var(--t-blue); font-weight: 700; }
+.ez-dir { color: var(--t-blue); font-weight: 600; }
 /* system folders in grey (Settings → Look); a colour given by hand, ic-*, wins */
 .grey-system .ez-sys { color: var(--sys); font-weight: 400; }
 .ez-link { color: var(--t-cyan); }
