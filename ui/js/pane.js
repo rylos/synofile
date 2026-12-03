@@ -1021,7 +1021,8 @@ export class Pane {
       const e = list[i];
       if (e.kind !== "d" || e.share) continue;
       const k = this.kids.get(e.path);
-      if ((k && k.gen === gen && k.hidden === hidden) || this.kidsAsked.has(e.path)) continue;
+      // asked per setting: hidden files shown or not are two questions
+      if ((k && k.gen === gen && k.hidden === hidden) || this.kidsAsked.has(hidden + e.path)) continue;
       const dir = parentOf(e.path);
       if (!want.has(dir)) want.set(dir, []);
       want.get(dir).push(e.name);
@@ -1034,7 +1035,7 @@ export class Pane {
       await Promise.all(
         [...want].map(async ([dir, names]) => {
           const paths = names.map((n) => joinPath(dir, n));
-          paths.forEach((p) => this.kidsAsked.add(p));
+          paths.forEach((p) => this.kidsAsked.add(hidden + p));
           try {
             const { empty } = await api.empties(dir, names, hidden);
             if (gen !== this.kidsGen) return;
@@ -1047,7 +1048,7 @@ export class Pane {
           } catch {
             // no answer: the arrows stay
           } finally {
-            paths.forEach((p) => this.kidsAsked.delete(p));
+            paths.forEach((p) => this.kidsAsked.delete(hidden + p));
           }
         }),
       );

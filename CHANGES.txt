@@ -1,3 +1,6 @@
+v0.9.10
+- Turning hidden files on or off while the empty folders are being checked asks again at once, so no arrow stays wrong until the next repaint.
+
 v0.9.9
 - NEW — Empty folders have no arrow (details view, expandable folders): the folders on screen are checked in the background, reading each one only up to its first item, and the arrow goes from those that show nothing. Hidden files count only while they are shown; on a reload the arrows stay as they were until the new answer comes.
 
