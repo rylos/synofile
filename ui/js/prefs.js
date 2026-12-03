@@ -31,6 +31,7 @@ export const DEFAULTS = {
   limit: 0,
   openDialog: true,
   notify: true,
+  closeAtEnd: true, // the transfer dialog closes itself when the job ends without errors
   favorites: [],
   folderIcons: { paths: {}, names: {} }, // icons given by hand: by path, or to every folder of a name
   tabs: null,

@@ -691,4 +691,7 @@ export default {
   "Date sempre complete": "Datas sempre completas",
   "Giorno, mese, anno e ora per ogni file («7 apr 2026 10:00»), invece dell'ora per gli ultimi sei mesi e dell'anno per i più vecchi": "Dia, mês, ano e hora para cada arquivo (“7 abr 2026 10:00”), em vez da hora para os últimos seis meses e do ano para os mais antigos",
   "Risoluzione": "Resolução",
+  "Chiudi alla fine": "Fechar ao terminar",
+  "Chiudi la finestra del trasferimento alla fine": "Fechar a janela da transferência ao terminar",
+  "Se la copia finisce senza errori; ogni finestra ha anche la sua casella": "Se a cópia terminar sem erros; cada janela também tem sua própria caixa",
 };

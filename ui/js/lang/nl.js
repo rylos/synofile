@@ -691,4 +691,7 @@ export default {
   "Date sempre complete": "Altijd volledige datums",
   "Giorno, mese, anno e ora per ogni file («7 apr 2026 10:00»), invece dell'ora per gli ultimi sei mesi e dell'anno per i più vecchi": "Dag, maand, jaar en tijd voor elk bestand (‘7 apr 2026 10:00’), in plaats van de tijd voor de laatste zes maanden en het jaar voor oudere",
   "Risoluzione": "Resolutie",
+  "Chiudi alla fine": "Sluiten na afloop",
+  "Chiudi la finestra del trasferimento alla fine": "Overdrachtsvenster sluiten na afloop",
+  "Se la copia finisce senza errori; ogni finestra ha anche la sua casella": "Als de kopie zonder fouten eindigt; elk venster heeft ook een eigen vakje",
 };

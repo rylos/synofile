@@ -456,4 +456,7 @@ export default {
   "Date sempre complete": "Always full dates",
   "Giorno, mese, anno e ora per ogni file («7 apr 2026 10:00»), invece dell'ora per gli ultimi sei mesi e dell'anno per i più vecchi": "Day, month, year and time for every file (“7 Apr 2026 10:00”), instead of the time for the last six months and the year for older ones",
   "Risoluzione": "Resolution",
+  "Chiudi alla fine": "Close when done",
+  "Chiudi la finestra del trasferimento alla fine": "Close the transfer window when done",
+  "Se la copia finisce senza errori; ogni finestra ha anche la sua casella": "If the copy ends without errors; each window has its own box too",
 };

@@ -1,3 +1,7 @@
+v0.9.8
+- NEW — Close when done: a box in the transfer window, beside the speed limit, closes the window by itself when the copy ends without errors (skipped items are not errors). It is on by default and can be turned off in Settings › Transfers › Close the transfer window when done; each window can also change it for its own transfer. A failed or cancelled transfer leaves the window open.
+- The same file manager on the Linux desktop: ryfile (https://github.com/rylos/ryfile) brings the look and the tools of SynoFile to any Linux distribution, in pure Rust: tabs, dual pane, the same icons and colours, the transfer window with its speed chart, pause and conflicts, trash, archives, quick preview.
+
 v0.9.7
 - NEW — One order for the right-click menu of files and folders: Open, then the clipboard (Cut, Copy, Paste into: the order of the keys X C V), then Copy to / Move to, then Organize (Rename, Compress, Extract, Add to favorites), then the tools (size, space, duplicates, checksum, paths, Open in File Station). Delete and Delete permanently are now at the bottom, apart, just above Properties, so a slip of the mouse after Rename no longer throws a file away.
 - Menus never show two separators in a row, or one at the end, when a group has nothing for the item.

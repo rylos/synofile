@@ -572,7 +572,8 @@ class JobDialog {
         <div class="xf-summary" role="status" hidden></div>
       </div>
       <div class="xf-foot">
-        <div class="left">${svg("zap")}<span>${t("Limite")}</span><select class="limit" aria-label="${t("Limite")}">${LIMITS.map((l) => `<option value="${l}">${l ? speed(l * 1024 * 1024) : t("nessuno")}</option>`).join("")}</select></div>
+        <div class="left"><span class="lim">${svg("zap")}<span>${t("Limite")}</span></span><select class="limit" aria-label="${t("Limite")}">${LIMITS.map((l) => `<option value="${l}">${l ? speed(l * 1024 * 1024) : t("nessuno")}</option>`).join("")}</select>
+          <label class="close-end"><input type="checkbox" class="b-endclose">${t("Chiudi alla fine")}</label></div>
         <button class="btn b-start" hidden>${t("Avvia ora")}</button>
         <button class="btn b-pause"></button>
         <button class="btn b-cancel">${svg("stop")} ${t("Annulla")}</button>
@@ -600,6 +601,11 @@ class JobDialog {
       this.dlg.close();
       app.openPath(this.job.info.dest);
     };
+    // this job only: the setting is the starting point
+    this.closeAtEnd = prefs.closeAtEnd;
+    this.sawRunning = false;
+    $(".b-endclose", this.dlg).checked = this.closeAtEnd;
+    $(".b-endclose", this.dlg).onchange = (e) => (this.closeAtEnd = e.target.checked);
     $(".limit", this.dlg).onchange = async (e) => {
       // not changed on the NAS: back to the limit in force
       if (!(await control(this.job, "limit", { bps: +e.target.value * 1024 * 1024 }))) e.target.value = String(Math.round((this.job.limit || 0) / 1024 / 1024));
@@ -771,6 +777,12 @@ class JobDialog {
 
   update(job, tickOnly = false) {
     this.job = job;
+    // watched while it ran and ended well: nothing left to read
+    if (!finished(job)) this.sawRunning = true;
+    else if (this.sawRunning && this.closeAtEnd && this.dlg.open && job.state === "done" && !job.progress.errors) {
+      this.dlg.close();
+      return;
+    }
     // the chart and the bars take every poll
     const st = stats(job);
     this.st = st;
@@ -913,7 +925,9 @@ class JobDialog {
     $(".b-open", d).hidden = !finished(job) || !job.info.dest;
     $(".b-retry", d).hidden = !job.interrupted;
     // no speed limit for uploads from this computer: the browser sends as fast as it can
-    $(".xf-foot .left", d).style.visibility = finished(job) || job.op === "delete" || job.source === "local" ? "hidden" : "visible";
+    const noLimit = job.op === "delete" || job.source === "local";
+    $(".xf-foot .left", d).style.visibility = finished(job) ? "hidden" : "visible";
+    $(".xf-foot .lim", d).hidden = $(".limit", d).hidden = noLimit;
     const sel = $(".limit", d);
     const mb = Math.round((job.limit || 0) / 1024 / 1024);
     if (document.activeElement !== sel) {

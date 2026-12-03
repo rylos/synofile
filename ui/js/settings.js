@@ -90,6 +90,7 @@ function body(section) {
         row("Se un elemento esiste già", "La scelta di partenza per copie, spostamenti e caricamenti", sel("conflict", [["ask", "Chiedi"], ["rename", "Mantieni entrambi"], ["skip", "Salta"], ["overwrite", "Sovrascrivi"], ["newer", "Sovrascrivi se più recente"]])) +
         row("Limite di velocità", "Si cambia anche durante il trasferimento", sel("limit", [[0, "Nessuno"], [10, "10 MiB/s"], [25, "25 MiB/s"], [50, "50 MiB/s"], [100, "100 MiB/s"], [200, "200 MiB/s"]])) +
         row("Apri il dialogo all'avvio", "Altrimenti il trasferimento parte in background", sw("openDialog")) +
+        row("Chiudi la finestra del trasferimento alla fine", "Se la copia finisce senza errori; ogni finestra ha anche la sua casella", sw("closeAtEnd")) +
         row("Notifica del browser alla fine", "Quando la pagina non è in primo piano", sw("notify")) +
         row("Icona nella barra di DSM", "Accanto alle icone di DSM in alto a destra, mentre ci sono trasferimenti attivi o in pausa", sw("dsmTray"))
       );
