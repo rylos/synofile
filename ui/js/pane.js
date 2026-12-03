@@ -104,6 +104,12 @@ export class Pane {
     // details view: the folders opened in place, path → their items (null while read)
     this.tree = new Map();
     this.depth = null; // path → level, for the items under an opened folder
+    // details view: whether a folder shows anything, path → {has, gen, hidden}; an empty one
+    // has no arrow. Counted in the background for the rows on screen; a reload asks again
+    // but keeps the old answers meanwhile, so the arrows do not flicker
+    this.kids = new Map();
+    this.kidsGen = 0;
+    this.kidsAsked = new Set();
     this.loading = false;
     this.error = null;
     this.writable = false;
@@ -243,6 +249,8 @@ export class Pane {
     }
     this.flat = false;
     this.tree.clear();
+    this.kids.clear();
+    this.kidsGen++;
     this.clearFilter(false);
     this.sel.clear();
     this.cursor = 0;
@@ -275,6 +283,7 @@ export class Pane {
   }
 
   async reload() {
+    this.kidsGen++;
     this.colCache.clear();
     this.colKey = null;
     const keep = new Set(this.sel);
@@ -971,6 +980,7 @@ export class Pane {
       for (const c of cols) html += this.cell(e, c);
       html += `</div>`;
     }
+    this.askKids(list, first, last);
     this.rowsEl.innerHTML = html;
   }
 
@@ -1001,12 +1011,56 @@ export class Pane {
     return "";
   }
 
+  /** Asks which folders among rows first..last show nothing, a moment after they appear. */
+  askKids(list, first, last) {
+    if (!this.treeOn() || this.archive || isRemote(this.path)) return;
+    const gen = this.kidsGen;
+    const hidden = !!prefs.showHidden;
+    const want = new Map(); // parent → names
+    for (let i = first; i < last; i++) {
+      const e = list[i];
+      if (e.kind !== "d" || e.share) continue;
+      const k = this.kids.get(e.path);
+      if ((k && k.gen === gen && k.hidden === hidden) || this.kidsAsked.has(e.path)) continue;
+      const dir = parentOf(e.path);
+      if (!want.has(dir)) want.set(dir, []);
+      want.get(dir).push(e.name);
+    }
+    if (!want.size) return;
+    clearTimeout(this.kidsTimer);
+    this.kidsTimer = setTimeout(async () => {
+      if (gen !== this.kidsGen) return;
+      let changed = false;
+      await Promise.all(
+        [...want].map(async ([dir, names]) => {
+          const paths = names.map((n) => joinPath(dir, n));
+          paths.forEach((p) => this.kidsAsked.add(p));
+          try {
+            const { empty } = await api.empties(dir, names, hidden);
+            if (gen !== this.kidsGen) return;
+            const none = new Set(empty);
+            names.forEach((n, i) => {
+              const has = !none.has(n);
+              if (this.kids.get(paths[i])?.has !== has) changed = true;
+              this.kids.set(paths[i], { has, gen, hidden });
+            });
+          } catch {
+            // no answer: the arrows stay
+          } finally {
+            paths.forEach((p) => this.kidsAsked.delete(p));
+          }
+        }),
+      );
+      if (changed && gen === this.kidsGen) this.paint(true);
+    }, 120);
+  }
+
   /** The arrow that opens a folder in place, indented by its level (details view). */
   twisty(e) {
     if (!this.treeOn() || this.view !== "list") return "";
     const pad = this.depthOf(e) * 18;
     const style = pad ? ` style="margin-left:${pad}px"` : "";
-    if (!isDirLike(e)) return `<span class="twisty leaf"${style}></span>`;
+    if (!isDirLike(e) || (this.kids.get(e.path)?.has === false && !this.tree.has(e.path))) return `<span class="twisty leaf"${style}></span>`;
     const state = this.tree.has(e.path) ? (this.tree.get(e.path) ? "open" : "open wait") : "";
     return `<span class="twisty ${state}" data-twisty${style}>${svg("chev")}</span>`;
   }

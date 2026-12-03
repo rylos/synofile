@@ -108,6 +108,17 @@ pub fn list(dir: &Path) -> Result<Listing, ApiError> {
     Ok(Listing { entries, writable: access(dir, libc::W_OK | libc::X_OK) })
 }
 
+/// Whether a folder shows anything: read up to the first name that counts,
+/// dot-names only when `hidden`. A folder that cannot be read keeps its arrow.
+pub fn has_children(dir: &Path, hidden: bool) -> bool {
+    let Ok(items) = fs::read_dir(dir) else { return true };
+    items.flatten().any(|i| {
+        let name = i.file_name();
+        let name = name.to_string_lossy();
+        !is_system_name(&name) && (hidden || !name.starts_with('.'))
+    })
+}
+
 /// Whether a recycle bin holds anything: one entry read, not the whole bin.
 fn bin_full(bin: &Path) -> bool {
     fs::read_dir(bin).is_ok_and(|d| d.flatten().any(|i| !is_system_name(&i.file_name().to_string_lossy())))

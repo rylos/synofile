@@ -1,3 +1,6 @@
+v0.9.9
+- NEW — Empty folders have no arrow (details view, expandable folders): the folders on screen are checked in the background, reading each one only up to its first item, and the arrow goes from those that show nothing. Hidden files count only while they are shown; on a reload the arrows stay as they were until the new answer comes.
+
 v0.9.8
 - NEW — Close when done: a box in the transfer window, beside the speed limit, closes the window by itself when the copy ends without errors (skipped items are not errors). It is on by default and can be turned off in Settings › Transfers › Close the transfer window when done; each window can also change it for its own transfer. A failed or cancelled transfer leaves the window open.
 - The same file manager on the Linux desktop: ryfile (https://github.com/rylos/ryfile) brings the look and the tools of SynoFile to any Linux distribution, in pure Rust: tabs, dual pane, the same icons and colours, the transfer window with its speed chart, pause and conflicts, trash, archives, quick preview.

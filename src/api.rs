@@ -660,6 +660,29 @@ fn as_user(req: &Request, out: &mut impl Write, user: &User, shares: &[Share], c
             let _ = std::fs::remove_file(transfer::LocalUpload::new(&dir, name, &id).part());
             reply(out, &json!({ "ok": true }))
         }
+        "empties" => {
+            // which of these subfolders show nothing: their arrow goes (details view)
+            method(req, "POST")?;
+            let dir = path_param("path")?;
+            #[derive(Deserialize)]
+            struct Ask {
+                names: Vec<String>,
+                #[serde(default)]
+                hidden: bool,
+            }
+            let ask: Ask = req.json()?;
+            let empty: Vec<&String> = ask
+                .names
+                .iter()
+                .take(500)
+                .filter(|n| shares::valid_name(n).is_ok())
+                .filter(|n| {
+                    let p = dir.join(n);
+                    std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) && !fsops::has_children(&p, ask.hidden)
+                })
+                .collect();
+            reply(out, &json!({ "empty": empty }))
+        }
         "exists" => {
             // which of these names are taken in a folder: the upload asks before sending
             method(req, "POST")?;
