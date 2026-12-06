@@ -1428,7 +1428,7 @@ export class Pane {
     this.app.makeDropTarget(col, (ev) => {
       const row = ev?.target.closest(".mrow.dir");
       return row ? row.dataset.p : path === "/" ? null : path;
-    }, (ev) => ev.target.closest(".mrow.dir") || col);
+    }, (ev) => ev.target.closest(".mrow.dir") || col, (d, dry) => d !== path && d !== this.path && (dry || this.go(d), true));
     const on = $(".mrow.on", col);
     if (on) col.scrollTop = on.offsetTop - col.clientHeight / 2 + on.offsetHeight / 2;
   }
@@ -1618,6 +1618,7 @@ export class Pane {
       // out of a snapshot nothing moves: a drop copies
       const fixed = this.writable === false || list.some((e) => e.readonly || isDsmFolder(e));
       ev.dataTransfer.setData("application/x-synofile", JSON.stringify({ paths, from: this.path }));
+      this.app.dragPaths = paths;
       if (fixed) ev.dataTransfer.setData("application/x-synofile-fixed", "1");
       ev.dataTransfer.setData("text/plain", paths.join("\n"));
       ev.dataTransfer.effectAllowed = fixed ? "copy" : "copyMove";
@@ -1655,7 +1656,7 @@ export class Pane {
       const i = this.indexAt(ev.target);
       const e = i >= 0 ? this.visible[i] : null;
       return e && isDirLike(e) ? ev.target.closest(".row, .tile") : null;
-    });
+    }, (d, dry) => d !== this.path && (dry || this.go(d), true));
   }
 
   // ---------- inline rename ----------

@@ -119,6 +119,32 @@ pub fn has_children(dir: &Path, hidden: bool) -> bool {
     })
 }
 
+/// The selection without what lies inside another selected item, nor the same
+/// item twice (search results hold a folder and files of it): a copy would write
+/// them twice, a move or delete would trip on the child already gone. Order kept.
+/// With `links`, a symbolic link on the way up stops the walk: a job takes the
+/// link, not what it leads to, so a path through it is not inside.
+pub fn outermost(paths: Vec<PathBuf>, links: bool) -> Vec<PathBuf> {
+    let all: std::collections::HashSet<PathBuf> = paths.iter().cloned().collect();
+    let mut seen = std::collections::HashSet::new();
+    paths
+        .into_iter()
+        .filter(|p| {
+            let mut up = p.as_path();
+            while let Some(parent) = up.parent() {
+                if links && fs::symlink_metadata(parent).is_ok_and(|m| m.file_type().is_symlink()) {
+                    break;
+                }
+                if all.contains(parent) {
+                    return false;
+                }
+                up = parent;
+            }
+            seen.insert(p.clone())
+        })
+        .collect()
+}
+
 /// Whether a recycle bin holds anything: one entry read, not the whole bin.
 fn bin_full(bin: &Path) -> bool {
     fs::read_dir(bin).is_ok_and(|d| d.flatten().any(|i| !is_system_name(&i.file_name().to_string_lossy())))
@@ -511,6 +537,19 @@ pub fn describe(e: &io::Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn outermost_drops_what_is_inside() {
+        let d = std::env::temp_dir().join(format!("synofile-outer-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("a/b")).unwrap();
+        std::os::unix::fs::symlink(d.join("a"), d.join("l")).unwrap();
+        let v = |x: &[&str]| x.iter().map(|n| d.join(n)).collect::<Vec<_>>();
+        assert_eq!(outermost(v(&["a/b/f", "a", "c", "a", "ab"]), true), v(&["a", "c", "ab"]));
+        // through a link is not inside the link
+        assert_eq!(outermost(v(&["l", "l/b"]), true), v(&["l", "l/b"]));
+        assert_eq!(outermost(v(&["l", "l/b"]), false), v(&["l"]));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     use super::*;
 
     #[test]

@@ -459,4 +459,7 @@ export default {
   "Chiudi alla fine": "Close when done",
   "Chiudi la finestra del trasferimento alla fine": "Close the transfer window when done",
   "Se la copia finisce senza errori; ogni finestra ha anche la sua casella": "If the copy ends without errors; each window has its own box too",
+  "Scrivi un percorso: Tab completa il nome, Invio ci va": "Type a path: Tab completes the name, Enter goes there",
+  "Cartelle recenti": "Recent folders",
+  "Recenti": "Recent",
 };

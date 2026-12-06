@@ -350,7 +350,7 @@ export const sidebarMethods = {
         if (b.dataset.conn !== undefined) return this.connMenu(this.conns[+b.dataset.conn], e.clientX, e.clientY);
         this.sideMenu(b.dataset.path, e.clientX, e.clientY, b.dataset.fav === undefined ? null : +b.dataset.fav);
       };
-      this.makeDropTarget(b, () => b.dataset.path);
+      this.makeDropTarget(b, () => b.dataset.path, null, (d, dry) => d !== this.pane.path && (dry || this.pane.go(d), true));
     });
     this.bindFavoriteDrag(el);
     this.bindVolumeDrag(el);

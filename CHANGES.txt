@@ -1,3 +1,8 @@
+v0.9.11
+- NEW — Folders open while dragging: hold a drag still on a folder for a moment (in the list, the columns view or the sidebar) and it blinks twice and opens, so the drop can go deeper. Not on the items dragged, the folder they come from, the folder shown, the recycle bin or archives.
+- NEW — The folder picker (Copy to…, Move to…, Extract to…) has a path field: type a path, Tab completes the folder name, Enter goes there; OK takes a path typed and not yet opened. It starts where the last copy, move or extraction went when the second pane is closed, and a Recent list beside New folder holds the last 8 folders chosen.
+- A selection holding a folder and items inside it (search results) no longer makes a job act twice: a copy wrote the file again outside its folder, a move or a delete failed on the item already gone. Only the outermost items are taken.
+
 v0.9.10
 - Turning hidden files on or off while the empty folders are being checked asks again at once, so no arrow stays wrong until the next repaint.
 

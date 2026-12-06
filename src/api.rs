@@ -295,6 +295,8 @@ fn job_spec(shares: &[Share], conns: &[crate::remote::Conn], user: &str, body: &
         }
         sources.push(r.real);
     }
+    // a folder and things inside it (search results) would be done twice
+    let sources = crate::fsops::outermost(sources, crate::remote::split(&body.sources[0]).is_none());
     let dest = match (&body.dest, body.op) {
         (_, Op::Delete) => None,
         (Some(d), _) if crate::remote::split(d).is_some() => {

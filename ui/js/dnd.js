@@ -8,14 +8,26 @@ import { $, openMenu, errorToast } from "./ui.js";
 import { upload, fromDataTransfer } from "./uploads.js";
 
 const shareOf = (path) => path.split("/").filter(Boolean)[0] || "";
+const parentOf = (path) => path.slice(0, path.lastIndexOf("/")) || "/";
+
+// a drag held still on a folder opens it, to drop deeper: one at a time
+const SPRING_MS = 700;
+let spring = null;
+function disarm() {
+  if (!spring) return;
+  clearTimeout(spring.timer);
+  spring.blink?.forEach(clearTimeout);
+  spring = null;
+}
 
 export const dndMethods = {
   /**
    * Makes `el` take drops: items of this page (move or copy) and files
    * from the computer (upload). `dest(ev)` gives the folder, `hot(ev)` the
-   * element to light up.
+   * element to light up; with `open(path)`, holding the drag on a folder a
+   * moment opens it (`open(path, true)` only says whether it would).
    */
-  makeDropTarget(el, dest, hot) {
+  makeDropTarget(el, dest, hot, open) {
     let lit = null;
     const light = (on, ev) => {
       lit?.classList.remove("drop");
@@ -33,13 +45,20 @@ export const dndMethods = {
       ev.preventDefault();
       ev.stopPropagation();
       ev.dataTransfer.dropEffect = files ? "copy" : this.dropOp(ev, d) === "copy" ? "copy" : "move";
+      // blinking before it opens: the highlight is the blink's
+      if (spring?.blink && spring.el === (hot ? hot(ev) : el)) return;
       light(true, ev);
+      if (open && lit && this.springable(d) && open(d, true)) this.arm(d, lit, open);
+      else if (spring && el.contains(spring.el)) disarm();
     });
     el.addEventListener("dragleave", (ev) => {
-      if (!el.contains(ev.relatedTarget)) light(false);
+      if (el.contains(ev.relatedTarget)) return;
+      light(false);
+      if (spring && el.contains(spring.el)) disarm();
     });
     el.addEventListener("drop", async (ev) => {
       light(false);
+      disarm();
       const d = dest(ev);
       if (!d) return;
       ev.preventDefault();
@@ -63,6 +82,32 @@ export const dndMethods = {
         upload(d, items, () => this.refreshFolders([d]));
       }
     });
+  },
+
+  /**
+   * Whether a drag held on `path` may open it: not one of the items dragged nor
+   * the folder they come from, not inside an archive or a recycle bin.
+   */
+  springable(path) {
+    const dragged = this.dragPaths || [];
+    if (dragged.includes(path) || dragged.some((p) => parentOf(p) === path)) return false;
+    return !archiveOf(path) && !path.split("/").includes("#recycle");
+  },
+
+  /** Starts the wait on `path`, unless already waiting there; the highlight blinks twice, then `open`. */
+  arm(path, el, open) {
+    if (spring && spring.path === path && spring.el === el) return;
+    disarm();
+    const mine = { path, el };
+    mine.timer = setTimeout(() => {
+      mine.blink = [0, 75, 150, 225].map((ms, i) => setTimeout(() => el.classList.toggle("drop", i % 2 === 1), ms));
+      mine.blink.push(setTimeout(() => {
+        if (spring !== mine) return;
+        spring = null;
+        open(path);
+      }, 300));
+    }, SPRING_MS);
+    spring = mine;
   },
 
   /** Like Windows: within one shared folder a drop moves, across shares it copies; Ctrl copies, Shift moves, Alt asks. Out of a snapshot it always copies. */
@@ -104,7 +149,13 @@ export const dndMethods = {
       if (!depth) overlay.hidden = true;
     });
     addEventListener("dragover", (e) => e.dataTransfer.types.includes("Files") && e.preventDefault());
+    // the drag is over, wherever it ended
+    addEventListener("dragend", () => {
+      this.dragPaths = null;
+      disarm();
+    });
     addEventListener("drop", (e) => {
+      disarm();
       depth = 0;
       overlay.hidden = true;
       // files that missed every target are not opened by the browser; anything else (text

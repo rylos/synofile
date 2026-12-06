@@ -21,7 +21,7 @@ import { keyMethods } from "./keys.js";
 import { healthMethods } from "./health.js";
 
 // what each preference redraws when it changes (prefsChanged)
-const QUIET_PREFS = new Set(["tabs", "folderViews", "sort", "view", "sidebar", "singleClick", "vimKeys", "confirmDelete", "conflict", "limit", "openDialog", "notify", "dsmTray", "startIn", "newTabIn", "startFolder", "perFolder"]);
+const QUIET_PREFS = new Set(["tabs", "folderViews", "sort", "view", "sidebar", "singleClick", "vimKeys", "confirmDelete", "conflict", "limit", "openDialog", "notify", "dsmTray", "startIn", "newTabIn", "startFolder", "perFolder", "closeAtEnd", "pickerLast", "pickerRecent"]);
 const RESORT_PREFS = new Set(["showHidden", "foldersFirst", "hiddenLast", "expandFolders"]);
 const REPAINT_PREFS = new Set(["columns", "binarySizes", "relativeDates", "fullDates", "todayHighlight", "llColumns", "icons", "colors", "size", "density", "folderIcons", "info"]);
 const SIDEBAR_PREFS = new Set(["favorites", "showFavorites", "volumeNames", "volumeOrder", "folderIcons"]);

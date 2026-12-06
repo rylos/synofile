@@ -694,4 +694,7 @@ export default {
   "Chiudi alla fine": "Sluiten na afloop",
   "Chiudi la finestra del trasferimento alla fine": "Overdrachtsvenster sluiten na afloop",
   "Se la copia finisce senza errori; ogni finestra ha anche la sua casella": "Als de kopie zonder fouten eindigt; elk venster heeft ook een eigen vakje",
+  "Scrivi un percorso: Tab completa il nome, Invio ci va": "Typ een pad: Tab vult de naam aan, Enter gaat erheen",
+  "Cartelle recenti": "Recente mappen",
+  "Recenti": "Recent",
 };

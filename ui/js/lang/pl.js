@@ -694,4 +694,7 @@ export default {
   "Chiudi alla fine": "Zamknij po zakończeniu",
   "Chiudi la finestra del trasferimento alla fine": "Zamykaj okno przesyłania po zakończeniu",
   "Se la copia finisce senza errori; ogni finestra ha anche la sua casella": "Jeśli kopiowanie zakończy się bez błędów; każde okno ma też własne pole",
+  "Scrivi un percorso: Tab completa il nome, Invio ci va": "Wpisz ścieżkę: Tab uzupełnia nazwę, Enter przechodzi do niej",
+  "Cartelle recenti": "Ostatnie foldery",
+  "Recenti": "Ostatnie",
 };

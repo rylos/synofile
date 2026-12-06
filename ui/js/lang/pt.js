@@ -694,4 +694,7 @@ export default {
   "Chiudi alla fine": "Fechar no fim",
   "Chiudi la finestra del trasferimento alla fine": "Fechar a janela da transferência no fim",
   "Se la copia finisce senza errori; ogni finestra ha anche la sua casella": "Se a cópia terminar sem erros; cada janela tem também a sua caixa",
+  "Scrivi un percorso: Tab completa il nome, Invio ci va": "Escreva um caminho: Tab completa o nome, Enter vai para lá",
+  "Cartelle recenti": "Pastas recentes",
+  "Recenti": "Recentes",
 };

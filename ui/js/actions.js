@@ -122,7 +122,7 @@ export const actionMethods = {
   async extract(pane, entry, mode) {
     let dest = parentOf(entry.path);
     if (mode === "pick") {
-      dest = await pickFolder({ title: t("Estrai «{x}» in…", { x: entry.name }), start: this.other()?.path || dest, ok: t("Estrai qui") });
+      dest = await pickFolder({ title: t("Estrai «{x}» in…", { x: entry.name }), start: this.other()?.path || prefs.pickerLast?.extract || dest, ok: t("Estrai qui"), purpose: "extract" });
       if (!dest) return;
     }
     transfers.start({ op: "extract", sources: [entry.path], dest, into_folder: mode !== "here", conflict: mode === "here" ? (prefs.conflict === "ask" ? "rename" : prefs.conflict) : "rename" });
@@ -207,8 +207,10 @@ export const actionMethods = {
     const other = this.other();
     const dest = await pickFolder({
       title: t(op === "move" ? (verify ? "Sposta con verifica {n} in…" : "Sposta {n} in…") : verify ? "Copia con verifica {n} in…" : "Copia {n} in…", { n: count(list.length, "elemento", "elementi", int) }),
-      start: other ? other.path : pane.path,
+      // the other pane when open, else where the last copy (or move) went
+      start: other ? other.path : prefs.pickerLast?.[op] || pane.path,
       ok: t(op === "move" ? "Sposta qui" : "Copia qui"),
+      purpose: op,
     });
     if (dest) this.transfer(op, list.map((e) => e.path), dest, verify);
   },

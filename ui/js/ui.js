@@ -5,6 +5,7 @@ import { esc, isDirLike } from "./format.js";
 import { svg, FOLDER_GLYPH, shareGlyph } from "./icons.js";
 import { t } from "./i18n.js";
 import { api } from "./api.js";
+import { prefs, save } from "./prefs.js";
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -168,59 +169,76 @@ export function promptBox({ title, label, value = "", ok = t("OK"), select, icon
   });
 }
 
+const RECENT_MAX = 8;
+const normPath = (p) => "/" + p.split("/").filter(Boolean).join("/");
+
 /**
  * Lets the user choose a folder on the NAS: resolves its path or null. A
  * click picks a folder of the list, a double click opens it; OK takes the
- * one picked, else the folder shown.
+ * one picked, else the folder shown. The path can be typed (Tab completes
+ * the name of a folder). With `purpose` (copy, move, extract) the picker
+ * starts where that purpose last ended when `start` is not given, and the
+ * choice goes among the recent folders.
  */
-export function pickFolder({ title, start, ok }) {
+export function pickFolder({ title, start, ok, purpose }) {
   return new Promise((resolve) => {
+    const recent = (prefs.pickerRecent || []).slice(0, RECENT_MAX);
     const dlg = dialog(`
       <div class="dlg-head"><div class="dlg-icon">${svg("move")}</div><h2>${esc(title)}</h2></div>
       <div class="dlg-body">
-        <div class="picker"><div class="picker-path"></div><div class="picker-list"></div></div>
+        <div class="picker"><label class="picker-path">${svg("drive")}<input type="text" spellcheck="false" autocomplete="off" title="${esc(t("Scrivi un percorso: Tab completa il nome, Invio ci va"))}"></label><div class="picker-list"></div></div>
+        <div class="hint err picker-err"></div>
       </div>
-      <div class="dlg-foot"><div class="left"><button class="btn small mk">${svg("folderPlus")} ${t("Nuova cartella")}</button></div><button class="btn cancel">${t("Annulla")}</button><button class="btn primary ok">${esc(ok)}</button></div>`, { cls: "picker-dlg" });
-    let current = start && start !== "/" ? start : "/";
+      <div class="dlg-foot"><div class="left"><button class="btn small mk">${svg("folderPlus")} ${t("Nuova cartella")}</button>${recent.length ? `<select class="recent" title="${esc(t("Cartelle recenti"))}"><option value="">${t("Recenti")}</option>${recent.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("")}</select>` : ""}</div><button class="btn cancel">${t("Annulla")}</button><button class="btn primary ok">${esc(ok)}</button></div>`, { cls: "picker-dlg" });
+    const last = purpose && prefs.pickerLast?.[purpose];
+    let current = normPath(start || last || "/");
     let picked = null;
     let result = null;
     let seq = 0;
-    const pathEl = dlg.querySelector(".picker-path");
+    let rows = [];
+    const input = dlg.querySelector(".picker-path input");
     const list = dlg.querySelector(".picker-list");
     const okBtn = dlg.querySelector(".ok");
+    const err = dlg.querySelector(".picker-err");
     const showPath = () => {
       const p = picked || current;
       okBtn.disabled = p === "/";
-      pathEl.innerHTML = `${svg("drive")} ${esc(p === "/" ? t("Cartelle condivise") : p)}`;
+      input.value = p;
+      input.placeholder = t("Cartelle condivise");
     };
+    // the folders in `dir`: the shared folders and the connections at the top
+    async function folders(dir) {
+      if (dir === "/") {
+        const { shares } = await api.shares();
+        const out = shares.filter((s) => s.writable).map((s) => ({ name: s.name, path: "/" + s.name, glyph: shareGlyph(s.name) }));
+        // the remote connections after the shared folders
+        const { conns } = await api.conns().catch(() => ({ conns: [] }));
+        out.push(...conns.map((c) => ({ name: c.name, path: "/:" + c.id, glyph: svg("server") })));
+        return out;
+      }
+      const { entries } = await api.list(dir);
+      return entries
+        .filter(isDirLike)
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+        .map((e) => ({ name: e.name, path: dir + "/" + e.name, glyph: FOLDER_GLYPH }));
+    }
+    /** Shows `path`; false when it cannot be listed (the folder shown stays). */
     async function go(path) {
       const mine = ++seq;
-      current = path;
-      picked = null;
-      dlg.querySelector(".mk").disabled = path === "/";
-      showPath();
+      const before = current;
+      err.textContent = "";
       list.innerHTML = `<div class="hint" style="padding:8px">${t("Caricamento…")}</div>`;
       try {
-        let rows = [];
-        if (path === "/") {
-          const { shares } = await api.shares();
-          if (mine !== seq) return;
-          rows = shares.filter((s) => s.writable).map((s) => ({ name: s.name, path: "/" + s.name, glyph: shareGlyph(s.name) }));
-          // the remote connections after the shared folders
-          const { conns } = await api.conns().catch(() => ({ conns: [] }));
-          if (mine !== seq) return;
-          rows.push(...conns.map((c) => ({ name: c.name, path: "/:" + c.id, glyph: svg("server") })));
-        } else {
-          const { entries } = await api.list(path);
-          if (mine !== seq) return;
-          rows = entries
-            .filter(isDirLike)
-            .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
-            .map((e) => ({ name: e.name, path: path + "/" + e.name, glyph: FOLDER_GLYPH }));
-          rows.unshift({ name: "..", path: path.split("/").slice(0, -1).join("/") || "/", glyph: "", up: true });
-        }
+        const found = await folders(path);
+        if (mine !== seq) return false;
+        current = path;
+        picked = null;
+        rows = found;
+        dlg.querySelector(".mk").disabled = path === "/";
+        showPath();
+        const shown = path === "/" ? found : [{ name: "..", path: path.split("/").slice(0, -1).join("/") || "/", glyph: "", up: true }, ...found];
         list.innerHTML = "";
-        for (const r of rows) {
+        for (const r of shown) {
           const b = h(`<button><i class="gi ez-dir">${r.glyph}</i><span>${esc(r.name)}</span></button>`);
           b.ondblclick = () => go(r.path);
           b.onclick = () => {
@@ -234,11 +252,58 @@ export function pickFolder({ title, start, ok }) {
           };
           list.append(b);
         }
-        if (!rows.length) list.innerHTML = `<div class="hint" style="padding:8px">${t("Nessuna sottocartella")}</div>`;
+        if (!found.length) list.insertAdjacentHTML("beforeend", `<div class="hint" style="padding:8px">${t("Nessuna sottocartella")}</div>`);
+        return true;
       } catch (e) {
-        if (mine === seq) list.innerHTML = `<div class="hint" style="padding:8px;color:var(--crit)">${esc(e.message)}</div>`;
+        if (mine !== seq) return false;
+        err.textContent = e.message;
+        err.style.color = "var(--crit)";
+        // a typed path that is not there: the list of the folder shown comes back
+        if (before !== path) go(before).then(() => (err.textContent = e.message));
+        else list.innerHTML = "";
+        return false;
       }
     }
+    // Tab completes the last name of the path typed, like a shell
+    async function complete() {
+      const v = input.value;
+      const cut = v.lastIndexOf("/");
+      const dir = normPath(v.slice(0, cut + 1));
+      const part = v.slice(cut + 1).toLowerCase();
+      let names;
+      try {
+        names = dir === current ? rows : await folders(dir);
+      } catch {
+        return;
+      }
+      if (input.value !== v) return;
+      const hits = names.filter((r) => r.name.toLowerCase().startsWith(part));
+      if (!hits.length) return;
+      if (hits.length === 1) return go(hits[0].path);
+      // more than one: as far as they agree
+      let common = hits[0].name;
+      for (const r of hits) while (!r.name.toLowerCase().startsWith(common.toLowerCase())) common = common.slice(0, -1);
+      if (common.length > part.length) input.value = (dir === "/" ? "/" : dir + "/") + common;
+      const shown = dir === current;
+      list.querySelectorAll("button").forEach((b) => b.classList.toggle("sel", shown && hits.some((r) => r.name === b.textContent)));
+    }
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Tab" && !e.shiftKey && input.value && input.value !== (picked || current)) {
+        e.preventDefault();
+        complete();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        go(normPath(input.value));
+      } else if (e.key === "Escape" && input.value !== (picked || current)) {
+        // first Esc puts the path back, the second closes
+        e.preventDefault();
+        showPath();
+      }
+    });
+    dlg.querySelector(".recent")?.addEventListener("change", (e) => {
+      if (e.target.value) go(e.target.value);
+      e.target.value = "";
+    });
     dlg.querySelector(".mk").onclick = async () => {
       const name = await promptBox({ title: t("Nuova cartella"), label: t("Nome"), value: t("Nuova cartella"), icon: "folderPlus" });
       if (!name) return;
@@ -250,12 +315,18 @@ export function pickFolder({ title, start, ok }) {
       }
     };
     dlg.querySelector(".cancel").onclick = () => dlg.close();
-    okBtn.onclick = () => {
+    okBtn.onclick = async () => {
+      // a path typed and not yet opened: open it first, it is the choice if it is there
+      const typed = normPath(input.value);
+      if (typed !== (picked || current) && !(await go(typed))) return;
       result = picked || current;
+      if (result === "/") return;
+      if (purpose) save({ pickerLast: { ...prefs.pickerLast, [purpose]: result }, pickerRecent: [result, ...(prefs.pickerRecent || []).filter((p) => p !== result)].slice(0, RECENT_MAX) });
       dlg.close();
     };
     dlg.addEventListener("close", () => resolve(result));
-    go(current);
+    // a start folder gone since: the shared folders
+    go(current).then((shown) => !shown && current !== "/" && go("/"));
   });
 }
 
