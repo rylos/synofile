@@ -100,7 +100,7 @@ export const menuMethods = {
       !share && !bin && !ro && !fixed && pane.recycle && { label: t("Elimina definitivamente"), icon: "trash", key: "Shift+Canc", danger: true, action: () => this.remove(pane, true) },
       !many && entry.full !== undefined && !ro && !remote && { label: t("Svuota il Cestino"), icon: "trash", danger: true, action: () => this.emptyBin(entry.path) },
       "-",
-      { label: t("Proprietà"), icon: "info", key: "Ctrl+I", action: () => !prefs.info && this.toggleInfo() },
+      { label: t("Proprietà"), icon: "info", key: "Ctrl+I", action: () => (prefs.info ? this.infoRoom() : this.toggleInfo()) },
       !many && shareObj && !shareObj.home && shareObj.volume && !this.removableShare(entry.path) && { label: t("Permessi…"), icon: "shield", action: () => sharePermissions(shareObj) },
       !many && share && this.removableShare(entry.path) && "-",
       !many && share && this.removableShare(entry.path) && { label: t("Espelli"), icon: "eject", action: () => this.eject(entry.name) },
@@ -146,7 +146,14 @@ export const menuMethods = {
     const r = anchor.getBoundingClientRect();
     const fav = (prefs.favorites || []).some((f) => f.path === pane.path);
     const undoing = undoLabel();
+    // the buttons a narrow pane has no room for
+    const away = [...pane.el.querySelectorAll(".toolbar button:not(.crumb, .crumb-more)")].filter((b) => !b.offsetWidth);
     openMenu(r.right - 240, r.bottom + 4, [
+      ...away.map((b) => {
+        const [, label, key] = b.title.match(/^(.*?)(?: \(([^()]*)\))?$/);
+        return { label: (b.classList.contains("on") ? "✓ " : "") + label, key, disabled: b.disabled, action: () => b.click() };
+      }),
+      "-",
       { label: undoing ? t("Annulla: {s}", { s: undoing }) : t("Niente da annullare"), icon: "undo", key: "Ctrl+Z", disabled: !undoing, action: () => undo() },
       "-",
       { label: t("Seleziona tutto"), key: "Ctrl+A", action: () => pane.selectAll() },

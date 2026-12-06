@@ -1,3 +1,7 @@
+v0.9.12
+- NEW — Long paths always show the folder you are in: the folders above that have no room go under a "…" button at the start of the path, which lists them, the nearest first.
+- NEW — Narrow windows keep room for the files: when a pane gets narrow the info panel goes first, then, with two panes, the sidebar; all of it comes back when the window is widened. Toolbar buttons with no room move to the ⋯ menu instead of overlapping. Turning the info panel on where it does not fit says so.
+
 v0.9.11
 - NEW — Folders open while dragging: hold a drag still on a folder for a moment (in the list, the columns view or the sidebar) and it blinks twice and opens, so the drop can go deeper. Not on the items dragged, the folder they come from, the folder shown, the recycle bin or archives.
 - NEW — The folder picker (Copy to…, Move to…, Extract to…) has a path field: type a path, Tab completes the folder name, Enter goes there; OK takes a path typed and not yet opened. It starts where the last copy, move or extraction went when the second pane is closed, and a Recent list beside New folder holds the last 8 folders chosen.

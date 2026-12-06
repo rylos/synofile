@@ -7,7 +7,7 @@ import { t, count, LOCALE } from "./i18n.js";
 import { esc, size, sizeParts, ezaDate, relative, dateTime, duration, modeString, collator, joinPath, parentOf, baseName, int, isDirLike } from "./format.js";
 import { svg, iconHTML, glyph, colorClass, kindLabel, previewKind, shareGlyph, isDsmFolder } from "./icons.js";
 import { pickIcon } from "./iconpick.js";
-import { h, $, errorToast, toast, copyText, dialog } from "./ui.js";
+import { h, $, errorToast, toast, copyText, dialog, openMenu } from "./ui.js";
 import { fuzzy, highlight } from "./fuzzy.js";
 import { isHeic, HEIC_LIMIT, fillHeic } from "./heic.js";
 import { rememberArchive } from "./archive.js";
@@ -217,6 +217,7 @@ export class Pane {
     this.el.addEventListener("mousedown", () => this.app.activate(this), true);
     this.scroller.addEventListener("scroll", () => this.paint());
     new ResizeObserver(() => this.paint()).observe(this.scroller);
+    new ResizeObserver(() => this.fitCrumbs()).observe(this.crumbsEl);
     this.bindPointer();
     this.bindDrop();
   }
@@ -862,13 +863,19 @@ export class Pane {
     if (isRemote(this.path)) {
       // a connection starts its own trail, under its name
       acc = "/" + parts.shift();
-      html = `<button class="crumb" data-path="${esc(acc)}"><i class="gi keep">${svg("server")}</i>${esc(this.app.connName(acc))}</button>`;
+      html = `<button class="crumb" data-path="${esc(acc)}"><i class="gi keep">${svg("server")}</i><span>${esc(this.app.connName(acc))}</span></button>`;
     }
     for (const p of parts) {
       acc += "/" + p;
-      html += `<span class="crumb-sep">${svg("chev")}</span><button class="crumb" data-path="${esc(acc)}">${esc(p)}</button>`;
+      html += `<span class="crumb-sep">${svg("chev")}</span><button class="crumb" data-path="${esc(acc)}"><span>${esc(p)}</span></button>`;
     }
-    this.crumbsEl.innerHTML = html;
+    this.crumbsEl.innerHTML = `<button class="crumb-more" hidden>…</button>` + html;
+    $(".crumb-more", this.crumbsEl).onclick = (e) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      // the folders that had no room, the nearest first
+      const away = [...this.crumbsEl.querySelectorAll(".crumb[hidden]")].reverse();
+      openMenu(r.left, r.bottom + 4, away.map((b) => ({ label: b.lastChild.textContent, action: () => (this.go(b.dataset.path), this.focus()) })));
+    };
     this.crumbsEl.querySelectorAll(".crumb").forEach((b) => {
       b.onclick = () => {
         this.go(b.dataset.path);
@@ -877,8 +884,31 @@ export class Pane {
       };
       this.app.makeDropTarget(b, () => b.dataset.path);
     });
-    // keep the end in sight when the path is long
-    this.crumbsEl.scrollLeft = this.crumbsEl.scrollWidth;
+    this.fitCrumbs();
+  }
+
+  /** A path too long for its bar: the first folders go behind "…", the current one is always shown, cut if it must. */
+  fitCrumbs() {
+    const el = this.crumbsEl;
+    const more = $(".crumb-more", el);
+    if (!more || !el.clientWidth) return;
+    const crumbs = [...el.querySelectorAll(".crumb")];
+    const last = crumbs.pop();
+    if (!last) return;
+    const seps = [...el.querySelectorAll(".crumb-sep")];
+    for (const x of [...crumbs, ...seps]) x.hidden = false;
+    more.hidden = true;
+    el.classList.remove("tight");
+    last.removeAttribute("title");
+    for (let i = 0; i < crumbs.length && el.scrollWidth > el.clientWidth; i++) {
+      more.hidden = false;
+      crumbs[i].hidden = true;
+      if (seps[i]) seps[i].hidden = true;
+    }
+    if (el.scrollWidth > el.clientWidth) {
+      el.classList.add("tight");
+      last.title = last.lastChild.textContent;
+    }
   }
 
   editPath() {

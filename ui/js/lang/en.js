@@ -462,4 +462,5 @@ export default {
   "Scrivi un percorso: Tab completa il nome, Invio ci va": "Type a path: Tab completes the name, Enter goes there",
   "Cartelle recenti": "Recent folders",
   "Recenti": "Recent",
+  "Pannello troppo stretto: le informazioni compaiono allargando la finestra": "Pane too narrow: the details show when the window is wider",
 };

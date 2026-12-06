@@ -697,4 +697,5 @@ export default {
   "Scrivi un percorso: Tab completa il nome, Invio ci va": "Pfad eingeben: Tab ergänzt den Namen, Eingabe öffnet ihn",
   "Cartelle recenti": "Zuletzt verwendete Ordner",
   "Recenti": "Zuletzt",
+  "Pannello troppo stretto: le informazioni compaiono allargando la finestra": "Bereich zu schmal: Die Informationen erscheinen, wenn das Fenster breiter ist",
 };

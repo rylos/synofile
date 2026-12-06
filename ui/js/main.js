@@ -175,6 +175,12 @@ class App {
 
   toggleInfo() {
     save({ info: !prefs.info });
+    this.infoRoom();
+  }
+
+  /** The info panel is on but the pane is too narrow to show it: say so. */
+  infoRoom() {
+    if (prefs.info && !this.pane.infoEl.offsetWidth) toast(t("Pannello troppo stretto: le informazioni compaiono allargando la finestra"));
   }
 
   allPanes() {

@@ -697,4 +697,5 @@ export default {
   "Scrivi un percorso: Tab completa il nome, Invio ci va": "Escribe una ruta: Tab completa el nombre, Intro va allí",
   "Cartelle recenti": "Carpetas recientes",
   "Recenti": "Recientes",
+  "Pannello troppo stretto: le informazioni compaiono allargando la finestra": "Panel demasiado estrecho: la información aparece al ensanchar la ventana",
 };

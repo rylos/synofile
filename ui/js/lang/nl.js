@@ -697,4 +697,5 @@ export default {
   "Scrivi un percorso: Tab completa il nome, Invio ci va": "Typ een pad: Tab vult de naam aan, Enter gaat erheen",
   "Cartelle recenti": "Recente mappen",
   "Recenti": "Recent",
+  "Pannello troppo stretto: le informazioni compaiono allargando la finestra": "Paneel te smal: de informatie verschijnt als het venster breder is",
 };

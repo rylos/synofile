@@ -261,7 +261,11 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .crumb .gi { font-family: "eza-icons"; color: var(--t-blue); }
 .crumb-sep { color: var(--faint); flex: none; display: grid; place-items: center; }
 .crumb-sep svg { width: 12px; height: 12px; }
-.crumbs.collapsed .crumb.hide { display: none; }
+.crumb[hidden], .crumb-sep[hidden], .crumb-more[hidden] { display: none; }
+.crumb-more { border: 0; background: transparent; padding: 3px 6px; border-radius: 5px; cursor: pointer; color: var(--muted); flex: none; }
+.crumb-more:hover { background: var(--surface-3); color: var(--text); }
+.crumbs.tight .crumb:last-child { flex: 0 1 auto; min-width: 0; }
+.crumbs.tight .crumb:last-child span { overflow: hidden; text-overflow: ellipsis; }
 .path-input {
   flex: 1; height: 30px; min-width: 60px; padding: 0 10px; border-radius: 7px;
   border: 1px solid var(--accent); background: var(--bg); outline: none; font-family: var(--mono); font-size: .95em;
@@ -1102,3 +1106,32 @@ dialog.dlg.perm-dlg { max-width: min(94vw, 820px); height: min(620px, 92vh); ove
 .mfile .preview-box .gi { font-size: 64px; width: auto; }
 .mfname { font-weight: 600; word-break: break-word; }
 .mfsub { color: var(--muted); font-size: 12px; }
+
+/* narrow panes: the files keep the room. The info panel goes first, then (two panes) the sidebar;
+   the buttons that go are in the More menu. The settings stay as they are. */
+.pane { container: pane / inline-size; }
+@container pane (max-width: 710px) {
+  .pane-main .info { display: none; }
+  .toolbar .b-info.on { opacity: .5; }
+}
+@container pane (max-width: 800px) {
+  .toolbar .sep { display: none; }
+  .pane .toolbar .filter-box { width: 140px; }
+}
+@container pane (max-width: 710px) {
+  .toolbar .views { display: none; }
+}
+@container pane (max-width: 500px) {
+  .toolbar .b-hidden, .toolbar .b-refresh, .toolbar .b-fwd { display: none; }
+  .pane .toolbar .filter-box { width: 110px; }
+  .pane .toolbar .filter-box .mode { display: none; }
+}
+@container pane (max-width: 390px) {
+  .toolbar .b-split, .toolbar .b-info { display: none; }
+  .pane .toolbar .filter-box { width: 80px; }
+  .pane .toolbar .crumbs { min-width: 60px; }
+}
+@media (max-width: 860px) {
+  .app:has(.workspace.split) .sidebar { display: none; }
+  .app:has(.workspace.split) .banners { left: 0; }
+}
