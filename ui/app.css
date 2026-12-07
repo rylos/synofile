@@ -164,15 +164,16 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .tab .tab-close:hover { background: var(--surface-3); color: var(--text); }
 .tab .tab-close svg { width: 12px; height: 12px; display: block; }
 .tab.drop { outline: 2px dashed var(--accent); outline-offset: -3px; }
-.tab-new { margin-bottom: 4px; }
-.tabbar-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; height: 100%; }
+/* the buttons are centred on the tabs' titles, not on the bar */
+.tab-new { margin-bottom: 1px; }
+.tabbar-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; height: 100%; padding-top: 7px; }
 
 .xfer-btn {
-  position: relative; width: 34px; height: 34px; border: 0; background: transparent; cursor: pointer;
+  position: relative; width: 30px; height: 30px; border: 0; background: transparent; cursor: pointer;
   display: grid; place-items: center; border-radius: 8px; color: var(--muted);
 }
 .xfer-btn:hover { background: var(--surface-2); color: var(--text); }
-.xfer-btn .ring { position: absolute; inset: 3px; width: 28px; height: 28px; transform: rotate(-90deg); opacity: 0; transition: opacity .2s; }
+.xfer-btn .ring { position: absolute; inset: 1px; width: 28px; height: 28px; transform: rotate(-90deg); opacity: 0; transition: opacity .2s; }
 .xfer-btn.active .ring { opacity: 1; }
 .xfer-btn.active { color: var(--accent); }
 .ring-track { fill: none; stroke: var(--surface-3); stroke-width: 3; }
@@ -180,7 +181,7 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .xfer-icon { display: grid; }
 .xfer-icon svg { width: 15px; height: 15px; display: block; }
 .xfer-count {
-  position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px;
+  position: absolute; top: -1px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px;
   border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 700;
   display: none; place-items: center; line-height: 16px;
 }

@@ -1,3 +1,6 @@
+v0.9.13
+- The buttons of the tab bar (new tab, transfers, theme, settings) are on the same line as the titles of the tabs: they sat 3 pixels higher.
+
 v0.9.12
 - NEW — Long paths always show the folder you are in: the folders above that have no room go under a "…" button at the start of the path, which lists them, the nearest first.
 - NEW — Narrow windows keep room for the files: when a pane gets narrow the info panel goes first, then, with two panes, the sidebar; all of it comes back when the window is widened. Toolbar buttons with no room move to the ⋯ menu instead of overlapping. Turning the info panel on where it does not fit says so.
