@@ -1,3 +1,7 @@
+v0.9.14
+- NEW — Resizable columns: drag the edge before a column in the header of the list and the name gives or takes the room; a double click on the edge brings back the usual width. The widths are kept for every folder, and in a narrow pane the columns shrink by themselves without losing them.
+- The titles of the columns are never cut at the usual widths, in any language: with the sort arrow some had no room.
+
 v0.9.13
 - The buttons of the tab bar (new tab, transfers, theme, settings) are on the same line as the titles of the tabs: they sat 3 pixels higher.
 

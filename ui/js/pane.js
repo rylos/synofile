@@ -2,7 +2,7 @@
 // selection, filter and search. A tab holds one pane, or two side by side.
 
 import { api } from "./api.js";
-import { prefs } from "./prefs.js";
+import { prefs, save } from "./prefs.js";
 import { t, count, LOCALE } from "./i18n.js";
 import { esc, size, sizeParts, ezaDate, relative, dateTime, duration, modeString, collator, joinPath, parentOf, baseName, int, isDirLike } from "./format.js";
 import { svg, iconHTML, glyph, colorClass, kindLabel, previewKind, shareGlyph, isDsmFolder } from "./icons.js";
@@ -14,11 +14,23 @@ import { rememberArchive } from "./archive.js";
 import { isRemote } from "./conns.js";
 
 const COLS = {
-  mode: { label: "Permessi", width: "92px", cls: "mono pm" },
-  size: { label: "Dimensione", width: "84px", cls: "r sz" },
-  mtime: { label: "Modificato", width: "128px", cls: "mono dt" },
-  kind: { label: "Tipo", width: "130px", cls: "" },
+  mode: { label: "Permessi", px: 92, min: 36, cls: "mono pm" },
+  size: { label: "Dimensione", px: 84, min: 60, cls: "r sz" },
+  mtime: { label: "Modificato", px: 128, min: 36, cls: "mono dt" },
+  kind: { label: "Tipo", px: 130, min: 36, cls: "" },
 };
+
+// the room a column's title takes with the sort arrow, in the language of the page
+const titleWidths = new Map();
+function titleWidth(label) {
+  if (!titleWidths.has(label)) {
+    const probe = h(`<div class="list-head" style="position:fixed;visibility:hidden;width:max-content"><div>${t(label)}<span class="arrow">▼</span></div></div>`);
+    document.body.append(probe);
+    titleWidths.set(label, Math.ceil(probe.firstElementChild.getBoundingClientRect().width) + 1);
+    probe.remove();
+  }
+  return titleWidths.get(label);
+}
 
 const isHidden = (e) => e.name.startsWith(".");
 const isToday = (sec) => sec > 0 && new Date(sec * 1000).toDateString() === new Date().toDateString();
@@ -218,6 +230,7 @@ export class Pane {
     this.scroller.addEventListener("scroll", () => this.paint());
     new ResizeObserver(() => this.paint()).observe(this.scroller);
     new ResizeObserver(() => this.fitCrumbs()).observe(this.crumbsEl);
+    this.bindColumnGrips();
     this.bindPointer();
     this.bindDrop();
   }
@@ -938,8 +951,62 @@ export class Pane {
     // with the folder column the name gives up some room first
     const cols = [{ key: "name", label: "Nome", width: this.search ? "minmax(120px, 1fr)" : "minmax(160px, 1fr)" }];
     if (this.search) cols.push({ key: "dir", label: "Cartella", width: "minmax(70px, .6fr)", cls: "" });
-    for (const [key, c] of Object.entries(COLS)) if (prefs.columns[key]) cols.push({ key, ...c, ...(key === "mtime" && prefs.fullDates ? { width: "164px" } : {}) });
+    for (const [key, c] of Object.entries(COLS)) {
+      if (!prefs.columns[key]) continue;
+      const usual = Math.max(key === "mtime" && prefs.fullDates ? 164 : c.px, titleWidth(c.label));
+      const px = this.colDrag?.key === key ? this.colDrag.px : Number(prefs.colWidths[key]) || usual;
+      // in a narrow pane the columns shrink down to `min` before the name goes under its own
+      cols.push({ key, ...c, width: `minmax(${c.min}px, ${Math.max(c.min, px)}px)` });
+    }
     return cols;
+  }
+
+  /** The columns' widths by dragging the edge before each one in the header; a double click gives back the usual one. */
+  bindColumnGrips() {
+    const head = this.headEl;
+    head.addEventListener("pointerdown", (ev) => {
+      const grip = ev.target.closest(".col-grip");
+      if (!grip || ev.button || this.colDrag) return;
+      ev.preventDefault();
+      const key = grip.dataset.k;
+      const widthOf = (k) => head.querySelector(`div[data-k="${k}"]`)?.offsetWidth || 0;
+      const from = widthOf(key);
+      // the name (and the folder, in a search) gives the room, down to its least
+      const most = from + Math.max(0, this.search ? widthOf("name") - 120 + widthOf("dir") - 70 : widthOf("name") - 160);
+      let moved = false;
+      const move = (e) => {
+        if (e.pointerId !== ev.pointerId) return;
+        // a click, or the first half of a double one, is not a drag
+        if (!moved && Math.abs(e.clientX - ev.clientX) < 3) return;
+        if (!moved) {
+          moved = true;
+          head.setPointerCapture(ev.pointerId);
+          head.classList.add("sizing");
+          grip.classList.add("on");
+        }
+        this.colDrag = { key, px: Math.round(Math.max(COLS[key].min, Math.min(most, from + ev.clientX - e.clientX))) };
+        this.template = this.columns().map((c) => c.width).join(" ");
+        head.style.gridTemplateColumns = this.template;
+        for (const r of this.rowsEl.children) r.style.gridTemplateColumns = this.template;
+      };
+      const end = (e) => {
+        if (e.pointerId !== ev.pointerId) return;
+        for (const [type, fn] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) removeEventListener(type, fn);
+        head.classList.remove("sizing");
+        const drag = this.colDrag;
+        this.colDrag = null;
+        if (!drag) return;
+        if (e.type === "pointerup" && drag.px !== prefs.colWidths[key]) save({ colWidths: { ...prefs.colWidths, [key]: drag.px } });
+        else this.render();
+      };
+      for (const [type, fn] of [["pointermove", move], ["pointerup", end], ["pointercancel", end]]) addEventListener(type, fn);
+    });
+    head.addEventListener("dblclick", (ev) => {
+      const key = ev.target.closest(".col-grip")?.dataset.k;
+      if (!key || !(key in prefs.colWidths)) return;
+      const { [key]: _, ...rest } = prefs.colWidths;
+      save({ colWidths: rest });
+    });
   }
 
   renderHead() {
@@ -951,9 +1018,11 @@ export class Pane {
     if (!grid) return;
     this.headEl.style.gridTemplateColumns = this.template;
     this.headEl.innerHTML = cols
-      .map((c) => {
+      .map((c, i) => {
         const arrow = this.sort.key === c.key ? `<span class="arrow">${this.sort.dir > 0 ? "▲" : "▼"}</span>` : "";
-        return `<div data-k="${c.key}" class="${c.key === "size" ? "r" : ""}">${t(c.label)}${arrow}</div>`;
+        // the grip stands in the gap before its column
+        const grip = c.min ? `<i class="col-grip${this.colDrag?.key === c.key ? " on" : ""}" data-k="${c.key}" style="grid-area:1/${i + 1}" title="${t("Trascina per cambiare la larghezza, doppio clic per quella predefinita")}"></i>` : "";
+        return `<div data-k="${c.key}" class="${c.key === "size" ? "r" : ""}" style="grid-area:1/${i + 1}">${t(c.label)}${arrow}</div>${grip}`;
       })
       .join("");
     this.headEl.querySelectorAll("div").forEach((d) => (d.onclick = () => this.setSort(d.dataset.k)));

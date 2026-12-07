@@ -698,4 +698,5 @@ export default {
   "Cartelle recenti": "Dossiers récents",
   "Recenti": "Récents",
   "Pannello troppo stretto: le informazioni compaiono allargando la finestra": "Panneau trop étroit : les informations s’affichent en élargissant la fenêtre",
+  "Trascina per cambiare la larghezza, doppio clic per quella predefinita": "Glisser pour changer la largeur, double-clic pour celle par défaut",
 };

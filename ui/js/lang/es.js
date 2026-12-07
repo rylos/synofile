@@ -698,4 +698,5 @@ export default {
   "Cartelle recenti": "Carpetas recientes",
   "Recenti": "Recientes",
   "Pannello troppo stretto: le informazioni compaiono allargando la finestra": "Panel demasiado estrecho: la información aparece al ensanchar la ventana",
+  "Trascina per cambiare la larghezza, doppio clic per quella predefinita": "Arrastra para cambiar el ancho, doble clic para el predeterminado",
 };

@@ -698,4 +698,5 @@ export default {
   "Cartelle recenti": "Ostatnie foldery",
   "Recenti": "Ostatnie",
   "Pannello troppo stretto: le informazioni compaiono allargando la finestra": "Panel jest za wąski: informacje pojawią się po poszerzeniu okna",
+  "Trascina per cambiare la larghezza, doppio clic per quella predefinita": "Przeciągnij, aby zmienić szerokość, kliknij dwukrotnie, aby przywrócić domyślną",
 };

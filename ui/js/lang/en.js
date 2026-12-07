@@ -463,4 +463,5 @@ export default {
   "Cartelle recenti": "Recent folders",
   "Recenti": "Recent",
   "Pannello troppo stretto: le informazioni compaiono allargando la finestra": "Pane too narrow: the details show when the window is wider",
+  "Trascina per cambiare la larghezza, doppio clic per quella predefinita": "Drag to change the width, double-click for the default one",
 };

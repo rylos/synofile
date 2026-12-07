@@ -698,4 +698,5 @@ export default {
   "Cartelle recenti": "Recente mappen",
   "Recenti": "Recent",
   "Pannello troppo stretto: le informazioni compaiono allargando la finestra": "Paneel te smal: de informatie verschijnt als het venster breder is",
+  "Trascina per cambiare la larghezza, doppio clic per quella predefinita": "Sleep om de breedte te wijzigen, dubbelklik voor de standaardbreedte",
 };
