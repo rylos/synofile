@@ -1071,11 +1071,14 @@ export class Pane {
     this.paintList = list;
     const cols = this.columns();
     const cut = this.app.cutPaths();
+    const lines = this.treeOn() && this.view === "list";
+    if (lines) this.findBranches(list);
     let html = "";
     for (let i = first; i < last; i++) {
       const e = list[i];
       const cls = ["row", isHidden(e) ? "hidden-file" : "", this.sel.has(e.path) ? "sel" : "", i === this.cursor ? "cursor" : "", cut.has(e.path) ? "cut" : ""].join(" ");
       html += `<div class="${cls}" data-i="${i}" draggable="true" style="top:${i * rh}px;grid-template-columns:${this.template}">`;
+      if (lines) html += this.branchHTML(e, i, rh);
       for (const c of cols) html += this.cell(e, c);
       html += `</div>`;
     }
@@ -1156,11 +1159,44 @@ export class Pane {
   }
 
   /** The arrow that opens a folder in place, indented by its level (details view). */
+  /** For each row, the levels that go on below it: bit n is set when the item it is in at level n (itself, at its own) has another after it. */
+  findBranches(list) {
+    if (this.branchList === list) return;
+    this.branchList = list;
+    this.branches = new Uint32Array(list.length);
+    let below = 0;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const own = 1 << Math.min(this.depthOf(list[i]), 30);
+      // what is further in below this row belongs to it, or to a row after it
+      this.branches[i] = below & (own | (own - 1));
+      below = this.branches[i] | own;
+    }
+  }
+
+  hasArrow(e) {
+    return isDirLike(e) && (this.kids.get(e.path)?.has !== false || this.tree.has(e.path));
+  }
+
+  /** The lines that join the items of a folder: one down each level that goes on, a tick to the row's own icon, room for the arrow. */
+  branchHTML(e, i, rh) {
+    const own = Math.min(this.depthOf(e), 30);
+    const below = this.branches[i];
+    const x = (level) => level * 18 + 7.5; // the middle of the arrow
+    const mid = rh / 2;
+    const gap = this.hasArrow(e) ? 6 : 0;
+    let d = "";
+    for (let l = 0; l < own; l++) if (below & (1 << l)) d += `M${x(l)} 0V${rh}`;
+    if (i) d += `M${x(own)} 0V${mid - gap}`;
+    if (below & (1 << own)) d += `M${x(own)} ${mid + gap}V${rh}`;
+    d += `M${x(own) + Math.min(gap, 3)} ${mid - 0.5}H${x(own) + 8.5}`;
+    return `<svg class="branch" aria-hidden="true"><path d="${d}"/></svg>`;
+  }
+
   twisty(e) {
     if (!this.treeOn() || this.view !== "list") return "";
     const pad = this.depthOf(e) * 18;
     const style = pad ? ` style="margin-left:${pad}px"` : "";
-    if (!isDirLike(e) || (this.kids.get(e.path)?.has === false && !this.tree.has(e.path))) return `<span class="twisty leaf"${style}></span>`;
+    if (!this.hasArrow(e)) return `<span class="twisty leaf"${style}></span>`;
     const state = this.tree.has(e.path) ? (this.tree.get(e.path) ? "open" : "open wait") : "";
     return `<span class="twisty ${state}" data-twisty${style}>${svg("chev")}</span>`;
   }
@@ -1650,6 +1686,8 @@ export class Pane {
       }
       this.app.contextMenu(this, i >= 0 ? this.visible[i] : null, ev.clientX, ev.clientY);
     });
+    // back to the files: text selected elsewhere no longer takes Ctrl+C
+    s.addEventListener("mousedown", (ev) => ev.target.closest("input") || getSelection().removeAllRanges());
     // rubber band selection from the empty space
     s.addEventListener("mousedown", (ev) => {
       if (ev.button !== 0 || this.indexAt(ev.target) >= 0 || ev.target.closest(".rename-input")) return;

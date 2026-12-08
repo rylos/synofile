@@ -55,6 +55,8 @@ export const keyMethods = {
       if (ctrl && k.toLowerCase() === "a") return run(() => pane.selectAll());
       if (ctrl && !e.shiftKey && k.toLowerCase() === "z") return run(() => undo());
       if (ctrl && e.shiftKey && k.toLowerCase() === "c") return run(() => this.copyPaths(pane.targets(), isRemote(pane.path) ? "smb" : "nas"));
+      // text selected on the page (the info panel, a notice) is what Ctrl+C copies, not the files
+      if (ctrl && k.toLowerCase() === "c" && getSelection().toString()) return;
       if (ctrl && k.toLowerCase() === "c") return run(() => this.setClipboard("copy", pane));
       if (ctrl && k.toLowerCase() === "x") return run(() => this.setClipboard("cut", pane));
       if (ctrl && e.shiftKey && k.toLowerCase() === "v") return run(() => this.paste(pane, pane.path, true));

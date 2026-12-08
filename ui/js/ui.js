@@ -330,16 +330,23 @@ export function pickFolder({ title, start, ok, purpose }) {
   });
 }
 
-export async function copyText(text) {
+/** Text to the clipboard, also where the page is not https (DSM on the LAN). */
+export async function writeClipboard(text) {
   try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const ta = h(`<textarea style="position:fixed;opacity:0"></textarea>`);
-    ta.value = text;
-    document.body.append(ta);
-    ta.select();
-    document.execCommand("copy");
-    ta.remove();
-  }
+    return await navigator.clipboard.writeText(text);
+  } catch {}
+  const back = document.activeElement;
+  const ta = h(`<textarea style="position:fixed;opacity:0"></textarea>`);
+  ta.value = text;
+  // with a dialog open nothing outside it takes the focus, and the copy would take something else
+  ([...document.querySelectorAll("dialog[open]")].at(-1) || document.body).append(ta);
+  ta.select();
+  document.execCommand("copy");
+  ta.remove();
+  back?.focus({ preventScroll: true });
+}
+
+export async function copyText(text) {
+  await writeClipboard(text);
   toast(t("Copiato negli appunti"), { kind: "ok", timeout: 1800 });
 }

@@ -12,7 +12,7 @@ import {
 import { api } from "./api.js";
 import { t } from "./i18n.js";
 import { esc, baseName } from "./format.js";
-import { h, errorToast } from "./ui.js";
+import { h, errorToast, writeClipboard } from "./ui.js";
 import { svg } from "./icons.js";
 import { detect, loadSyntax, injectColors, Highlighter } from "./highlight.js";
 
@@ -34,20 +34,6 @@ export async function editFile(path, { label = path } = {}) {
     opening = false;
   }
   return new Promise((resolve) => (open = new Editor(path, label, data, resolve)));
-}
-
-/** Text to the clipboard, also where the page is not https (DSM on the LAN). */
-function writeClipboard(text) {
-  if (window.isSecureContext && navigator.clipboard) return navigator.clipboard.writeText(text).catch(() => {});
-  const back = document.activeElement;
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.style.cssText = "position:fixed;opacity:0";
-  document.body.append(ta);
-  ta.select();
-  document.execCommand("copy");
-  ta.remove();
-  back?.focus();
 }
 
 // ---------- the lines changed since the last save, as micro's diff gutter ----------

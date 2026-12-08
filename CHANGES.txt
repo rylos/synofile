@@ -1,3 +1,8 @@
+v0.9.15
+- NEW — Tree lines: in the details view thin lines join the items of each folder to the arrow that opens it, so with several folders open it is clear what is inside what. They go with Settings › List › Expandable folders.
+- Ctrl+C copies the text selected in the info panel or in a notice, not the files; a click on the list gives it back to the files.
+- Where DSM is opened over http, the Copy buttons inside a dialog (the public key of an SFTP connection) said "Copied" and copied something else.
+
 v0.9.14
 - NEW — Resizable columns: drag the edge before a column in the header of the list and the name gives or takes the room; a double click on the edge brings back the usual width. The widths are kept for every folder, and in a narrow pane the columns shrink by themselves without losing them.
 - The titles of the columns are never cut at the usual widths, in any language: with the sort arrow some had no room.

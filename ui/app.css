@@ -319,6 +319,9 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .cell.r { text-align: right; font-variant-numeric: tabular-nums; }
 .cell.mono { font-family: var(--mono); font-size: .93em; }
 .name-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* the lines of the tree, over the whole height of the row, cut where the name column ends */
+.row .branch { position: absolute; grid-column: 1; left: 0; top: -1px; width: 100%; height: var(--row); overflow: hidden; pointer-events: none; }
+.row .branch path { fill: none; stroke: var(--border-strong); stroke-opacity: .6; shape-rendering: crispEdges; }
 .name-cell .twisty { flex: none; width: 16px; height: 16px; margin-right: -4px; display: grid; place-items: center; color: var(--faint); border-radius: 4px; cursor: pointer; }
 .name-cell .twisty svg { width: 12px; height: 12px; transition: transform .12s; }
 .name-cell .twisty.open svg { transform: rotate(90deg); }
