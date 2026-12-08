@@ -699,4 +699,8 @@ export default {
   "Recenti": "Récents",
   "Pannello troppo stretto: le informazioni compaiono allargando la finestra": "Panneau trop étroit : les informations s’affichent en élargissant la fenêtre",
   "Trascina per cambiare la larghezza, doppio clic per quella predefinita": "Glisser pour changer la largeur, double-clic pour celle par défaut",
+  "Copia in «{name}»": "Copier dans « {name} »",
+  "Sposta in «{name}»": "Déplacer dans « {name} »",
+  "Estrai in «{name}»": "Extraire dans « {name} »",
+  "Scegli cosa fare in «{name}»": "Choisir que faire dans « {name} »",
 };

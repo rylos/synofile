@@ -4,7 +4,7 @@
 import { t } from "./i18n.js";
 import { baseName } from "./format.js";
 import { archiveOf, readOnlyToast } from "./archive.js";
-import { $, openMenu, errorToast } from "./ui.js";
+import { $, h, openMenu, errorToast } from "./ui.js";
 import { upload, fromDataTransfer } from "./uploads.js";
 
 const shareOf = (path) => path.split("/").filter(Boolean)[0] || "";
@@ -41,10 +41,13 @@ export const dndMethods = {
       const files = types.includes("Files");
       if (!internal && !files) return;
       const d = dest(ev);
-      if (!d) return;
+      if (!d) return this.dropHint(null);
       ev.preventDefault();
       ev.stopPropagation();
-      ev.dataTransfer.dropEffect = files ? "copy" : this.dropOp(ev, d) === "copy" ? "copy" : "move";
+      // dragged from another window of SynoFile, what they are is known only at the drop
+      const op = files ? "upload" : this.dropOp(ev, d, this.dragPaths);
+      ev.dataTransfer.dropEffect = op === "move" || op === "ask" ? "move" : "copy";
+      this.dropHint(d, op);
       // blinking before it opens: the highlight is the blink's
       if (spring?.blink && spring.el === (hot ? hot(ev) : el)) return;
       light(true, ev);
@@ -54,16 +57,18 @@ export const dndMethods = {
     el.addEventListener("dragleave", (ev) => {
       if (el.contains(ev.relatedTarget)) return;
       light(false);
+      this.dropHint(null);
       if (spring && el.contains(spring.el)) disarm();
     });
     el.addEventListener("drop", async (ev) => {
       light(false);
       disarm();
+      this.dropHint(null);
+      this.dragPaths = null;
       const d = dest(ev);
       if (!d) return;
       ev.preventDefault();
       ev.stopPropagation();
-      $("#drop-overlay").hidden = true;
       const raw = ev.dataTransfer.getData("application/x-synofile");
       if (raw) {
         const { paths } = JSON.parse(raw);
@@ -120,6 +125,36 @@ export const dndMethods = {
     return from && from !== shareOf(dest) ? "copy" : "move";
   },
 
+  /**
+   * Says what letting go over `dest` would do: a line at the bottom for the
+   * items of the page, the frame for files to upload. Nothing when it would
+   * do nothing; `dest` null takes it away.
+   */
+  dropHint(dest, op) {
+    const overlay = $("#drop-overlay");
+    const upload = !!dest && op === "upload" && dest !== "/" && !archiveOf(dest);
+    if (upload) $("#drop-target").textContent = this.displayPath(dest);
+    overlay.hidden = !upload;
+    const paths = this.dragPaths;
+    const inArchive = !!paths && !!archiveOf(paths[0])?.inner;
+    const idle = !dest || op === "upload" || !paths || dest === "/" || archiveOf(dest)
+      || paths.some((p) => dest === p || dest.startsWith(p + "/"))
+      || (op === "move" && !inArchive && paths.every((p) => parentOf(p) === dest));
+    let el = $("#drop-hint");
+    if (idle) {
+      if (el) el.hidden = true;
+      return;
+    }
+    if (!el) document.body.append((el = h(`<div id="drop-hint" class="drop-hint" role="status"></div>`)));
+    const name = this.pathName(dest);
+    const text = op === "ask" ? t("Scegli cosa fare in «{name}»", { name })
+      : inArchive ? t("Estrai in «{name}»", { name })
+      : op === "copy" ? t("Copia in «{name}»", { name })
+      : t("Sposta in «{name}»", { name });
+    if (el.textContent !== text) el.textContent = text;
+    el.hidden = false;
+  },
+
   dropMenu(ev, paths, dest) {
     openMenu(ev.clientX, ev.clientY, [
       { title: baseName(dest) },
@@ -133,31 +168,16 @@ export const dndMethods = {
   },
 
   bindGlobalDrop() {
-    let depth = 0;
-    const overlay = $("#drop-overlay");
-    addEventListener("dragenter", (e) => {
-      if (!e.dataTransfer.types.includes("Files")) return;
-      depth++;
-      if (this.pane.path !== "/") {
-        $("#drop-target").textContent = this.pane.path;
-        overlay.hidden = false;
-      }
-    });
-    addEventListener("dragleave", (e) => {
-      if (!e.dataTransfer.types.includes("Files")) return;
-      depth = Math.max(0, depth - 1);
-      if (!depth) overlay.hidden = true;
-    });
     addEventListener("dragover", (e) => e.dataTransfer.types.includes("Files") && e.preventDefault());
     // the drag is over, wherever it ended
     addEventListener("dragend", () => {
       this.dragPaths = null;
       disarm();
+      this.dropHint(null);
     });
     addEventListener("drop", (e) => {
       disarm();
-      depth = 0;
-      overlay.hidden = true;
+      this.dropHint(null);
       // files that missed every target are not opened by the browser; anything else (text
       // dragged into a field) is left to its target
       if (e.dataTransfer?.types.includes("Files")) e.preventDefault();

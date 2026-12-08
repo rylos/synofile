@@ -699,4 +699,8 @@ export default {
   "Recenti": "Recent",
   "Pannello troppo stretto: le informazioni compaiono allargando la finestra": "Paneel te smal: de informatie verschijnt als het venster breder is",
   "Trascina per cambiare la larghezza, doppio clic per quella predefinita": "Sleep om de breedte te wijzigen, dubbelklik voor de standaardbreedte",
+  "Copia in «{name}»": "Kopiëren naar ‘{name}’",
+  "Sposta in «{name}»": "Verplaatsen naar ‘{name}’",
+  "Estrai in «{name}»": "Uitpakken naar ‘{name}’",
+  "Scegli cosa fare in «{name}»": "Kies wat te doen in ‘{name}’",
 };

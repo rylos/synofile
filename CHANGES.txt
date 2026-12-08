@@ -1,3 +1,8 @@
+v0.9.16
+- NEW — What a drop will do: while files are held over a folder, a line at the bottom says "Copy to" or "Move to" and the name of the folder. It follows Ctrl (copy), Shift (move) and Alt (ask), and does not show when letting go would do nothing.
+- Dragging to another shared folder, the pointer said move while the drop copied: it now says copy.
+- Files dragged from the computer: the message names the folder they will go to, also over a subfolder or the sidebar (it always named the open one), and shows only where a drop uploads.
+
 v0.9.15
 - NEW — Tree lines: in the details view thin lines join the items of each folder to the arrow that opens it, so with several folders open it is clear what is inside what. They go with Settings › List › Expandable folders.
 - Ctrl+C copies the text selected in the info panel or in a notice, not the files; a click on the list gives it back to the files.

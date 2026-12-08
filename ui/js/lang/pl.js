@@ -699,4 +699,8 @@ export default {
   "Recenti": "Ostatnie",
   "Pannello troppo stretto: le informazioni compaiono allargando la finestra": "Panel jest za wąski: informacje pojawią się po poszerzeniu okna",
   "Trascina per cambiare la larghezza, doppio clic per quella predefinita": "Przeciągnij, aby zmienić szerokość, kliknij dwukrotnie, aby przywrócić domyślną",
+  "Copia in «{name}»": "Kopiuj do „{name}”",
+  "Sposta in «{name}»": "Przenieś do „{name}”",
+  "Estrai in «{name}»": "Wypakuj do „{name}”",
+  "Scegli cosa fare in «{name}»": "Wybierz, co zrobić w „{name}”",
 };

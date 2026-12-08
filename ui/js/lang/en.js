@@ -464,4 +464,8 @@ export default {
   "Recenti": "Recent",
   "Pannello troppo stretto: le informazioni compaiono allargando la finestra": "Pane too narrow: the details show when the window is wider",
   "Trascina per cambiare la larghezza, doppio clic per quella predefinita": "Drag to change the width, double-click for the default one",
+  "Copia in «{name}»": "Copy to “{name}”",
+  "Sposta in «{name}»": "Move to “{name}”",
+  "Estrai in «{name}»": "Extract to “{name}”",
+  "Scegli cosa fare in «{name}»": "Choose what to do in “{name}”",
 };

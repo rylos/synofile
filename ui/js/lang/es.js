@@ -699,4 +699,8 @@ export default {
   "Recenti": "Recientes",
   "Pannello troppo stretto: le informazioni compaiono allargando la finestra": "Panel demasiado estrecho: la información aparece al ensanchar la ventana",
   "Trascina per cambiare la larghezza, doppio clic per quella predefinita": "Arrastra para cambiar el ancho, doble clic para el predeterminado",
+  "Copia in «{name}»": "Copiar en «{name}»",
+  "Sposta in «{name}»": "Mover a «{name}»",
+  "Estrai in «{name}»": "Extraer en «{name}»",
+  "Scegli cosa fare in «{name}»": "Elegir qué hacer en «{name}»",
 };
