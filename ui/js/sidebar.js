@@ -59,6 +59,7 @@ export const sidebarMethods = {
     this.conns = data.conns || [];
     this.connKey = data.key || null;
     this.renderSidebar();
+    this.renderTabs();
     this.allPanes().forEach((p) => isRemote(p.path) && p.renderChrome());
   },
 

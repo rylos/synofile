@@ -1056,7 +1056,7 @@ export class Pane {
     const bar = s.offsetWidth - s.clientWidth;
     if (bar !== this.barWidth) {
       this.barWidth = bar;
-      this.headEl.style.paddingRight = `${17 + bar}px`;
+      this.headEl.style.paddingRight = `calc(var(--strip) + ${13 + bar}px)`;
     }
     const rh = this.rowHeight();
     this.rowsEl.className = "rows";
@@ -1702,8 +1702,9 @@ export class Pane {
       }
       let band = null;
       const move = (m) => {
-        const x1 = m.clientX - box.left + s.scrollLeft;
-        const y1 = m.clientY - box.top + s.scrollTop;
+        // kept inside the list: past its edges it would make it scroll further
+        const x1 = Math.max(0, Math.min(s.clientWidth, m.clientX - box.left + s.scrollLeft));
+        const y1 = Math.max(0, Math.min(Math.max(s.clientHeight, this.rowsEl.offsetHeight), m.clientY - box.top + s.scrollTop));
         if (!band && Math.abs(x1 - x0) + Math.abs(y1 - y0) < 5) return;
         if (!band) band = this.rowsEl.parentElement.appendChild(h(`<div class="marquee"></div>`));
         const [l, r, tp, b] = [Math.min(x0, x1), Math.max(x0, x1), Math.min(y0, y1), Math.max(y0, y1)];
@@ -1727,7 +1728,9 @@ export class Pane {
           const rh = this.rowHeight();
           const a = Math.max(0, Math.floor(tp / rh));
           const z = Math.min(this.visible.length - 1, Math.floor(b / rh));
-          for (let i = a; i <= z; i++) hit.add(this.visible[i].path);
+          // within the strip beside the rows it touches none
+          const strip = parseFloat(getComputedStyle(this.viewEl).getPropertyValue("--strip"));
+          if (r > strip && l < s.clientWidth - strip) for (let i = a; i <= z; i++) hit.add(this.visible[i].path);
         }
         this.sel = hit;
         this.paint();

@@ -7,6 +7,7 @@ import { esc } from "./format.js";
 import { svg, glyph, shareGlyph, folderGlyphHTML } from "./icons.js";
 import { $, h } from "./ui.js";
 import { Pane } from "./pane.js";
+import { isRemote } from "./conns.js";
 
 export class Tab {
   constructor(app, state) {
@@ -153,10 +154,14 @@ export const tabMethods = {
     for (const tab of this.tabs) {
       const p = tab.pane;
       const name = this.pathName(p.path) || t("Cartelle condivise");
-      const label = tab.split ? `${name} | ${this.pathName(tab.panes[1 - tab.active].path) || "NAS"}` : name;
-      const b = h(`<div class="tab ${tab === this.current ? "active" : ""}" role="tab" title="${esc(p.path)}" draggable="true">
-        <span class="tab-icon">${p.path === "/" ? shareGlyph("homes") : folderGlyphHTML(p.path, name, glyph({ kind: "d", name }))}</span>
-        <span class="tab-label">${esc(label)}</span>
+      // on a server: the connection's icon, and its name after the folder's (at its top it is the name already)
+      const remote = isRemote(p.path);
+      const conn = remote && p.path.split("/").filter(Boolean).length > 1 ? this.connName(p.path) : "";
+      const icon = remote ? svg("server") : p.path === "/" ? shareGlyph("homes") : folderGlyphHTML(p.path, name, glyph({ kind: "d", name }));
+      const other = tab.split ? `| ${this.pathName(tab.panes[1 - tab.active].path) || "NAS"}` : "";
+      const b = h(`<div class="tab ${tab === this.current ? "active" : ""}" role="tab" title="${esc(this.displayPath(p.path))}" draggable="true">
+        <span class="tab-icon">${icon}</span>
+        ${conn ? `<span class="tab-text"><span class="tab-label">${esc(name)}</span><span class="tab-conn">· ${esc(conn)}</span>${other && `<span class="tab-label">${esc(other)}</span>`}</span>` : `<span class="tab-label">${esc(other ? `${name} ${other}` : name)}</span>`}
         <button class="tab-close" title="${t("Chiudi scheda")} (Ctrl+W)">${svg("close")}</button></div>`);
       b.onclick = (e) => {
         if (!e.target.closest(".tab-close")) this.switchTab(tab);

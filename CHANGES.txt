@@ -1,3 +1,9 @@
+v0.9.17
+- NEW — Tabs on a server: a tab whose folder is on a connection shows the connection's icon, and its name after the folder's ("go · pc-work"). When the tabs are squeezed the name goes first, the icon stays.
+- NEW — Room beside the rows: the list view leaves an empty strip on the left and on the right, where a selection rectangle starts and a right click opens the folder's own menu, also when the list fills the window.
+- Copying to an SFTP server: a connection lost, or a server that stopped answering, while writing left the copy waiting without end. It now fails with an error, at once when the connection drops, after a minute when the server is silent.
+- The selection rectangle dragged past the edge of the list no longer makes it scroll sideways.
+
 v0.9.16
 - NEW — What a drop will do: while files are held over a folder, a line at the bottom says "Copy to" or "Move to" and the name of the folder. It follows Ctrl (copy), Shift (move) and Alt (ask), and does not show when letting go would do nothing.
 - Dragging to another shared folder, the pointer said move while the drop copied: it now says copy.

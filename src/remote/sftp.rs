@@ -16,11 +16,32 @@ use tokio::runtime::Runtime;
 use super::{Conn, Entry, Fs, Reader, Writer, errno};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// How long the server may take to confirm what was written: the library
+/// sets no limit of its own there, and a busy disk may need a while.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
+
+type Link = Arc<russh::client::Handle<Check>>;
+
+/// Waits for `work`, but not on a connection that is gone: the library never
+/// answers the writes still waiting when it ends.
+async fn watched<T>(link: &Link, limit: Duration, work: impl Future<Output = io::Result<T>>) -> io::Result<T> {
+    let gone = async {
+        while !link.is_closed() {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        r = work => r,
+        () = gone => Err(errno(libc::ECONNRESET)),
+        () = tokio::time::sleep(limit) => Err(errno(libc::ETIMEDOUT)),
+    }
+}
 
 pub struct Sftp {
     rt: Arc<Runtime>,
     sftp: SftpSession,
-    _session: russh::client::Handle<Check>,
+    link: Link,
     /// the server's key as seen on this connection
     pub host_key: String,
     /// where the user lands, absolute
@@ -153,7 +174,7 @@ impl Sftp {
         });
         let (session, sftp, home) = result?;
         let host_key = seen.lock().unwrap().clone();
-        Ok(Self { rt, sftp, _session: session, host_key, home })
+        Ok(Self { rt, sftp, link: Arc::new(session), host_key, home })
     }
 
     fn path(parts: &[String]) -> String {
@@ -214,7 +235,7 @@ impl Fs for Sftp {
         }
         let len = meta.size.unwrap_or(0);
         let file = self.rt.block_on(self.sftp.open(p.clone())).map_err(map)?;
-        let mut r = SftpFile::new(&self.rt, file, len);
+        let mut r = SftpFile::new(&self.rt, &self.link, file, len);
         // more handles only for a file worth reading ahead
         if len > BLOCK as u64 {
             for _ in 1..AHEAD {
@@ -237,7 +258,7 @@ impl Fs for Sftp {
                 f
             }
         };
-        let mut w = SftpFile::new(&self.rt, file, 0);
+        let mut w = SftpFile::new(&self.rt, &self.link, file, 0);
         w.pos = at.unwrap_or(0);
         Ok(Box::new(w))
     }
@@ -297,6 +318,7 @@ const AHEAD: usize = 6;
 
 struct SftpFile {
     rt: Arc<Runtime>,
+    link: Link,
     file: Option<RFile>,
     len: u64,
     /// reading: more handles on the same file, each fetching its block
@@ -307,8 +329,8 @@ struct SftpFile {
 }
 
 impl SftpFile {
-    fn new(rt: &Arc<Runtime>, file: RFile, len: u64) -> Self {
-        Self { rt: Arc::clone(rt), file: Some(file), len, spare: Vec::new(), pos: 0, ahead: Vec::new(), ahead_at: 0 }
+    fn new(rt: &Arc<Runtime>, link: &Link, file: RFile, len: u64) -> Self {
+        Self { rt: Arc::clone(rt), link: Arc::clone(link), file: Some(file), len, spare: Vec::new(), pos: 0, ahead: Vec::new(), ahead_at: 0 }
     }
 
     fn file(&mut self) -> io::Result<&mut RFile> {
@@ -426,14 +448,19 @@ impl Seek for SftpFile {
 
 impl Write for SftpFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let rt = Arc::clone(&self.rt);
+        let (rt, link) = (Arc::clone(&self.rt), Arc::clone(&self.link));
         let f = self.file()?;
-        rt.block_on(f.write(buf))
+        let r = rt.block_on(watched(&link, WRITE_TIMEOUT, f.write(buf)));
+        if r.is_err() {
+            // closing it properly would wait for the same answers again
+            self.file = None;
+        }
+        r
     }
     fn flush(&mut self) -> io::Result<()> {
-        let rt = Arc::clone(&self.rt);
+        let (rt, link) = (Arc::clone(&self.rt), Arc::clone(&self.link));
         let f = self.file()?;
-        rt.block_on(f.flush())
+        rt.block_on(watched(&link, 2 * WRITE_TIMEOUT, f.flush()))
     }
 }
 
@@ -447,17 +474,17 @@ impl Writer for SftpFile {
     fn finish(mut self: Box<Self>) -> io::Result<()> {
         let rt = Arc::clone(&self.rt);
         let mut f = self.file.take().ok_or_else(|| errno(libc::EBADF))?;
-        rt.block_on(async {
+        rt.block_on(watched(&self.link, 2 * WRITE_TIMEOUT, async {
             f.flush().await?;
             f.shutdown().await
-        })
+        }))
     }
 }
 
 impl Drop for SftpFile {
     fn drop(&mut self) {
         for mut f in self.file.take().into_iter().chain(std::mem::take(&mut self.spare)) {
-            let _ = self.rt.block_on(f.shutdown());
+            let _ = self.rt.block_on(watched(&self.link, TIMEOUT, f.shutdown()));
         }
     }
 }
