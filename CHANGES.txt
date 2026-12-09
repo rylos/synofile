@@ -1,3 +1,6 @@
+v0.9.18
+- The transfer window and the transfers drawer showed different numbers at the same moment: they now show the same bytes, speed and time left, changing with each sample.
+
 v0.9.17
 - NEW — Tabs on a server: a tab whose folder is on a connection shows the connection's icon, and its name after the folder's ("go · pc-work"). When the tabs are squeezed the name goes first, the icon stays.
 - NEW — Room beside the rows: the list view leaves an empty strip on the left and on the right, where a selection rectangle starts and a right click opens the folder's own menu, also when the list fills the window.

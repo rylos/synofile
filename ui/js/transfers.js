@@ -426,7 +426,24 @@ function clearFinished() {
 
 // ---------- the button and the drawer ----------
 
+// what a job's numbers say on screen, the same in the drawer and in its window: worked out again
+// with each new sample (the NAS takes one every 250 ms), at least every second while none comes
+// (the time goes on when a copy stalls), and at once when the job changes state
+const shownCache = new Map();
+function shown(job) {
+  const sample = job.samples.at(-1)?.[0] ?? 0;
+  const key = `${job.state}|${job.progress.scanning}|${job.progress.phase}`;
+  const wall = performance.now();
+  let c = shownCache.get(job.id);
+  if (!c || c.key !== key || c.sample !== sample || wall - c.at >= 950) {
+    c = { key, sample, at: wall, p: job.progress, st: stats(job) };
+    shownCache.set(job.id, c);
+  }
+  return c;
+}
+
 function renderAll() {
+  for (const id of shownCache.keys()) if (!jobs.has(id)) shownCache.delete(id);
   renderButton();
   if (!$("#xfer-drawer").hidden) renderDrawer();
   for (const [id, view] of dialogs) {
@@ -490,9 +507,10 @@ function renderDrawer() {
     const st = stats(job);
     const r = route(job);
     const op = OP[job.op] || OP.copy;
+    const { p, st: num } = shown(job);
     const meta = active(job)
       ? job.state === "running"
-        ? `<span>${st.byBytes ? `${size(job.progress.bytes_done)} / ${size(job.progress.bytes_total)}` : `${int(job.progress.files_done)} / ${int(job.progress.files_total)}`}</span><span>${[st.byBytes ? speed(st.now) : "", st.eta != null ? duration(st.eta) : ""].filter(Boolean).join(" · ")}</span>`
+        ? `<span>${num.byBytes ? `${size(p.bytes_done)} / ${size(p.bytes_total)}` : `${int(p.files_done)} / ${int(p.files_total)}`}</span><span>${[num.byBytes ? speed(num.now) : "", num.eta != null ? duration(num.eta) : ""].filter(Boolean).join(" · ")}</span>`
         : `<span>${t(STATE[job.state])}</span><span>${pctText(st.pct, finished(job))}%</span>`
       : `<span>${job.finished ? clock(job.finished) : ""} · ${duration(job.active_ms)}</span><span>${job.progress.errors ? count(job.progress.errors, "errore", "errori", int) : esc(job.msg || "")}</span>`;
     const card = h(`<div class="jcard" tabindex="0" role="button">
@@ -784,19 +802,16 @@ class JobDialog {
       return;
     }
     // the chart and the bars take every poll
-    const st = stats(job);
-    this.st = st;
-    this.glideBars(job, st);
-    // the chart takes every poll, the numbers change at a pace that can be read
-    const shown = job.state;
-    const wall = performance.now();
-    if (shown === this.shownKey && wall - this.shownAt < 600) {
+    this.st = stats(job);
+    this.glideBars(job, this.st);
+    // the chart takes every poll, the numbers change with the drawer's (see shown)
+    const snap = shown(job);
+    if (snap === this.snap) {
       this.draw();
       return;
     }
-    this.shownKey = shown;
-    this.shownAt = wall;
-    const p = job.progress;
+    this.snap = snap;
+    const { p, st } = snap;
     const d = this.dlg;
     const op = OP[job.op] || OP.copy;
     const r = route(job);
