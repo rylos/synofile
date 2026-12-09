@@ -1181,7 +1181,7 @@ export class Pane {
   branchHTML(e, i, rh) {
     const own = Math.min(this.depthOf(e), 30);
     const below = this.branches[i];
-    const x = (level) => level * 18 + 7.5; // the middle of the arrow
+    const x = (level) => level * 16 + 3.5; // the middle of the arrow: 16px a level, as in ryfile
     const mid = rh / 2;
     const gap = this.hasArrow(e) ? 6 : 0;
     let d = "";
@@ -1194,8 +1194,8 @@ export class Pane {
 
   twisty(e) {
     if (!this.treeOn() || this.view !== "list") return "";
-    const pad = this.depthOf(e) * 18;
-    const style = pad ? ` style="margin-left:${pad}px"` : "";
+    // 4px into the row's padding, 16px a level: the arrow sits where ryfile's does
+    const style = ` style="margin-left:${this.depthOf(e) * 16 - 4}px"`;
     if (!this.hasArrow(e)) return `<span class="twisty leaf"${style}></span>`;
     const state = this.tree.has(e.path) ? (this.tree.get(e.path) ? "open" : "open wait") : "";
     return `<span class="twisty ${state}" data-twisty${style}>${svg("chev")}</span>`;

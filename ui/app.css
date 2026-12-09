@@ -330,8 +330,8 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 /* the lines of the tree, over the whole height of the row, cut where the name column ends */
 .row .branch { position: absolute; grid-column: 1; left: 0; top: -1px; width: 100%; height: var(--row); overflow: hidden; pointer-events: none; }
 .row .branch path { fill: none; stroke: var(--border-strong); stroke-opacity: .6; shape-rendering: crispEdges; }
-.name-cell .twisty { flex: none; width: 16px; height: 16px; margin-right: -4px; display: grid; place-items: center; color: var(--faint); border-radius: 4px; cursor: pointer; }
-.name-cell .twisty svg { width: 12px; height: 12px; transition: transform .12s; }
+.name-cell .twisty { flex: none; width: 16px; height: 16px; margin-right: -4px; display: grid; place-items: center; color: var(--muted); border-radius: 4px; cursor: pointer; }
+.name-cell .twisty svg { width: 12px; height: 12px; stroke-width: 2; transition: transform .12s; }
 .name-cell .twisty.open svg { transform: rotate(90deg); }
 .name-cell .twisty.wait { opacity: .45; }
 .name-cell .twisty:hover { color: var(--text); background: var(--surface-3); }

@@ -1,3 +1,6 @@
+v0.9.19
+- The arrow that opens a folder in the details view was dim and thin, and further in than it should be: it is now brighter, with a full line, nearer the edge, and each level goes 16px in.
+
 v0.9.18
 - The transfer window and the transfers drawer showed different numbers at the same moment: they now show the same bytes, speed and time left, changing with each sample.
 
