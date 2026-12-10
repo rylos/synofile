@@ -282,8 +282,11 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 }
 .filter-box:focus-within { border-color: var(--accent); color: var(--text); }
 .filter-box input { border: 0; outline: 0; background: transparent; width: 100%; min-width: 0; }
-.filter-box .mode { font-size: 10px; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; color: var(--faint); cursor: pointer; white-space: nowrap; }
-.filter-box .mode.on { color: var(--accent); border-color: var(--accent); }
+/* the search through the subfolders: a small icon, lit while it is on */
+.filter-box .mode { flex: none; width: 22px; height: 22px; margin-right: -4px; display: grid; place-items: center; border-radius: 5px; color: var(--faint); cursor: pointer; }
+.filter-box .mode svg { width: 15px; height: 15px; }
+.filter-box .mode:hover { color: var(--text); background: var(--surface-3); }
+.filter-box .mode.on { color: var(--accent); background: var(--accent-soft); }
 
 /* list */
 /* --strip: the empty room beside the rows, where a selection rectangle starts and the folder's menu opens */
@@ -887,7 +890,7 @@ dialog:focus-visible, .scroller:focus-visible { outline: none; }
 .workspace.split .filter-box { width: 110px; }
 .toolbar .seg, .toolbar .icon-btn { flex: none; }
 .workspace.split .toolbar .seg button { padding: 4px 6px; }
-.workspace.split .filter-box .mode, .workspace.split .toolbar .sep { display: none; }
+.workspace.split .toolbar .sep { display: none; }
 .workspace.split .crumbs { min-width: 120px; }
 
 .settings .credits { margin-top: auto; padding: 16px 6px 2px; color: var(--muted); font-size: 11px; opacity: .75; text-align: center; line-height: 1.6; }
@@ -1148,7 +1151,6 @@ dialog.dlg.perm-dlg { max-width: min(94vw, 820px); height: min(620px, 92vh); ove
 @container pane (max-width: 500px) {
   .toolbar .b-hidden, .toolbar .b-refresh, .toolbar .b-fwd { display: none; }
   .pane .toolbar .filter-box { width: 110px; }
-  .pane .toolbar .filter-box .mode { display: none; }
 }
 @container pane (max-width: 480px) {
   .view:not(.columns) { --strip: 12px; }

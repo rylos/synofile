@@ -152,7 +152,7 @@ export class Pane {
         <button class="icon-btn b-up" title="${t("Cartella superiore")} (Backspace)">${svg("up")}</button>
         <button class="icon-btn b-refresh" title="${t("Aggiorna")} (F5)">${svg("refresh")}</button>
         <div class="crumbs" title="${t("Clic sullo spazio vuoto per scrivere un percorso")} (Ctrl+L)"></div>
-        <label class="filter-box">${svg("filter")}<input type="text" spellcheck="false" placeholder="${t("Filtra")}"><span class="mode" title="${t("Cerca in tutte le sottocartelle: parole contenute nel nome, oppure *.mkv")} (Ctrl+F)">${t("sottocartelle")}</span></label>
+        <label class="filter-box">${svg("filter")}<input type="text" spellcheck="false" placeholder="${t("Filtra")}"><span class="mode" role="button" aria-pressed="false" aria-label="${t("sottocartelle")}" title="${t("Cerca in tutte le sottocartelle: parole contenute nel nome, oppure *.mkv")} (Ctrl+F)">${svg("subdirs")}</span></label>
         <div class="seg views">
           <button data-v="list" title="${t("Elenco")} (Ctrl+1)">${svg("list")}</button>
           <button data-v="grid" title="${t("Griglia")} (Ctrl+2)">${svg("grid")}</button>
@@ -625,6 +625,7 @@ export class Pane {
     }
     this.searchMode = false;
     $(".filter-box .mode", this.el).classList.remove("on");
+    $(".filter-box .mode", this.el).setAttribute("aria-pressed", "false");
     this.filterInput.placeholder = t("Filtra");
     this.search?.controller?.abort();
     this.search = null;
@@ -674,7 +675,9 @@ export class Pane {
       on = false;
     }
     this.searchMode = on;
-    $(".filter-box .mode", this.el).classList.toggle("on", on);
+    const mode = $(".filter-box .mode", this.el);
+    mode.classList.toggle("on", on);
+    mode.setAttribute("aria-pressed", String(on));
     this.filterInput.placeholder = on ? t("Cerca in {p}", { p: baseName(this.path) || t("tutte le cartelle") }) : t("Filtra");
     if (!on) {
       this.search?.controller?.abort();
@@ -735,6 +738,7 @@ export class Pane {
     if (this.searchMode) {
       this.searchMode = false;
       $(".filter-box .mode", this.el).classList.remove("on");
+      $(".filter-box .mode", this.el).setAttribute("aria-pressed", "false");
       this.filterInput.placeholder = t("Filtra");
     }
     if (render) {

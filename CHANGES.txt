@@ -1,3 +1,6 @@
+v0.9.20
+- Search in the subfolders is now a small icon on the right of the filter field, lit while it is on (click or Ctrl+F): the word "subfolders" took room from the text. It also shows with two panes and in a narrow pane.
+
 v0.9.19
 - The arrow that opens a folder in the details view was dim and thin, and further in than it should be: it is now brighter, with a full line, nearer the edge, and each level goes 16px in.
 
