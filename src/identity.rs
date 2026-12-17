@@ -52,41 +52,64 @@ fn parse(passwd: &str, groups: &str, name: &str) -> Option<User> {
     Some(User { name: fields[0].to_string(), uid, gid, groups: list, home: PathBuf::from(fields[5]) })
 }
 
-/// The name of a user through the system's lookup (local, domain and LDAP users), else /etc/passwd.
-pub fn user_name(uid: u32) -> Option<String> {
-    let mut buf = vec![0 as libc::c_char; 16384];
-    // SAFETY: a zeroed passwd and a buffer of the length given, filled by the call
-    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
-    let mut out: *mut libc::passwd = std::ptr::null_mut();
-    let rc = unsafe { libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
-    if rc == 0 && !out.is_null() && !pw.pw_name.is_null() {
-        // SAFETY: a C string inside `buf`, which lives until here
-        return Some(unsafe { std::ffi::CStr::from_ptr(pw.pw_name) }.to_string_lossy().into_owned());
+type Names = std::collections::BTreeMap<u32, String>;
+
+/// The names of users and groups. Those of /etc/passwd and /etc/group first; the others
+/// (domain and LDAP users, which a static binary cannot look up itself) through DSM's `id`,
+/// once per user: its answer also names the user's groups, which covers the groups of most
+/// files. What stays unknown is its number.
+pub fn resolve(uids: impl IntoIterator<Item = u32>, gids: impl IntoIterator<Item = u32>) -> (Names, Names) {
+    let passwd = fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let group = fs::read_to_string("/etc/group").unwrap_or_default();
+    let from_file = |text: &str, id: u32| {
+        text.lines().find_map(|line| {
+            let f: Vec<&str> = line.split(':').collect();
+            (f.len() > 2 && f[2].parse() == Ok(id)).then(|| f[0].to_string())
+        })
+    };
+    let (mut users, mut groups) = (Names::new(), Names::new());
+    let mut learnt = Names::new();
+    for uid in uids {
+        if users.contains_key(&uid) {
+            continue;
+        }
+        let name = from_file(&passwd, uid).or_else(|| {
+            let (name, gs) = ask_id(uid)?;
+            learnt.extend(gs);
+            Some(name)
+        });
+        users.insert(uid, name.unwrap_or_else(|| uid.to_string()));
     }
-    names("/etc/passwd", uid)
+    for gid in gids {
+        groups.entry(gid).or_insert_with(|| from_file(&group, gid).or_else(|| learnt.get(&gid).cloned()).unwrap_or_else(|| gid.to_string()));
+    }
+    (users, groups)
 }
 
-/// The name of a group, the same way as `user_name`.
-pub fn group_name(gid: u32) -> Option<String> {
-    let mut buf = vec![0 as libc::c_char; 65536];
-    // SAFETY: as in user_name
-    let mut gr: libc::group = unsafe { std::mem::zeroed() };
-    let mut out: *mut libc::group = std::ptr::null_mut();
-    let rc = unsafe { libc::getgrgid_r(gid, &mut gr, buf.as_mut_ptr(), buf.len(), &mut out) };
-    if rc == 0 && !out.is_null() && !gr.gr_name.is_null() {
-        // SAFETY: as in user_name
-        return Some(unsafe { std::ffi::CStr::from_ptr(gr.gr_name) }.to_string_lossy().into_owned());
-    }
-    names("/etc/group", gid)
+/// `id <uid>`: the user's name and its groups.
+fn ask_id(uid: u32) -> Option<(String, Vec<(u32, String)>)> {
+    let out = std::process::Command::new("/usr/bin/id").arg(uid.to_string()).stderr(std::process::Stdio::null()).output().ok()?;
+    out.status.success().then(|| parse_id(&String::from_utf8_lossy(&out.stdout)))?
 }
 
-/// The names behind uids and gids, for the properties dialog.
-pub fn names(file: &str, id: u32) -> Option<String> {
-    let text = fs::read_to_string(file).ok()?;
-    text.lines().find_map(|line| {
-        let f: Vec<&str> = line.split(':').collect();
-        (f.len() > 2 && f[2].parse() == Ok(id)).then(|| f[0].to_string())
-    })
+/// "uid=N(name) gid=N(name) groups=N(name),N(name)…"; names may hold spaces and commas
+/// ("Domain Users"), so the fields are found by their own markers.
+fn parse_id(text: &str) -> Option<(String, Vec<(u32, String)>)> {
+    let pair = |s: &str| -> Option<(u32, String)> {
+        let (n, rest) = s.split_once('(')?;
+        Some((n.trim().parse().ok()?, rest.strip_suffix(')')?.to_string()))
+    };
+    let (u, rest) = text.trim().strip_prefix("uid=")?.split_once(" gid=")?;
+    let (_, name) = pair(u)?;
+    let (g, rest) = rest.split_once(" groups=").unwrap_or((rest, ""));
+    let mut groups: Vec<(u32, String)> = pair(g).into_iter().collect();
+    // "),N(": the end of one group and the start of the next
+    let mut items: Vec<String> = rest.split("),").map(|i| format!("{i})")).collect();
+    if let Some(last) = items.last_mut() {
+        last.pop();
+    }
+    groups.extend(items.iter().filter_map(|i| pair(i)));
+    Some((name, groups))
 }
 
 /// Becomes `user` for good: groups, gid, uid, then no capability left but
@@ -128,6 +151,18 @@ pub fn become_raw(uid: u32, gid: u32, groups: &[u32]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_id() {
+        let text = "uid=2069891139(LIFTINGITALIA\\gm) gid=2069889537(LIFTINGITALIA\\Domain Users) groups=2069889537(LIFTINGITALIA\\Domain Users),2069890141(UFF.PRO),7(a,b)\n";
+        let (name, groups) = parse_id(text).unwrap();
+        assert_eq!(name, "LIFTINGITALIA\\gm");
+        let ids: Vec<u32> = groups.iter().map(|g| g.0).collect();
+        assert_eq!(ids, vec![2069889537, 2069889537, 2069890141, 7]);
+        assert_eq!(groups[1].1, "LIFTINGITALIA\\Domain Users");
+        assert_eq!(groups[3].1, "a,b");
+        assert_eq!(parse_id("uid=5(x) gid=6(y)").unwrap().1, vec![(6, "y".to_string())]);
+    }
 
     #[test]
     fn finds_users_and_groups() {

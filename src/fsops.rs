@@ -92,17 +92,8 @@ pub struct Listing {
 type Names = std::collections::BTreeMap<u32, String>;
 
 /// The names of the owners and groups of `entries`, each looked up once.
-fn owner_names<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> (Names, Names) {
-    let (mut users, mut groups) = (Names::new(), Names::new());
-    for e in entries {
-        if let Some(u) = e.uid {
-            users.entry(u).or_insert_with(|| crate::identity::user_name(u).unwrap_or_else(|| u.to_string()));
-        }
-        if let Some(g) = e.gid {
-            groups.entry(g).or_insert_with(|| crate::identity::group_name(g).unwrap_or_else(|| g.to_string()));
-        }
-    }
-    (users, groups)
+fn owner_names<'a>(entries: impl IntoIterator<Item = &'a Entry> + Clone) -> (Names, Names) {
+    crate::identity::resolve(entries.clone().into_iter().filter_map(|e| e.uid), entries.into_iter().filter_map(|e| e.gid))
 }
 
 pub fn list(dir: &Path) -> Result<Listing, ApiError> {
@@ -242,6 +233,7 @@ pub struct Details {
 pub fn details(path: &Path) -> Result<Details, ApiError> {
     let meta = fs::symlink_metadata(path)?;
     let target = meta.file_type().is_symlink().then(|| fs::read_link(path).map(|t| t.to_string_lossy().into_owned()).unwrap_or_default());
+    let (users, groups) = crate::identity::resolve([meta.uid()], [meta.gid()]);
     Ok(Details {
         name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         kind: kind(&meta),
@@ -250,8 +242,8 @@ pub fn details(path: &Path) -> Result<Details, ApiError> {
         atime: meta.atime(),
         ctime: meta.ctime(),
         mode: meta.permissions().mode() & 0o7777,
-        owner: crate::identity::user_name(meta.uid()).unwrap_or_else(|| meta.uid().to_string()),
-        group: crate::identity::group_name(meta.gid()).unwrap_or_else(|| meta.gid().to_string()),
+        owner: users.into_values().next().unwrap_or_default(),
+        group: groups.into_values().next().unwrap_or_default(),
         inode: meta.ino(),
         links: meta.nlink(),
         target,

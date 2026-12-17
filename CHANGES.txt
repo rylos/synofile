@@ -1,3 +1,6 @@
+v0.9.22
+- The Owner column and the info panel showed domain users (Active Directory, LDAP) as numbers: they now show their names and their groups' names.
+
 v0.9.21
 - NEW — Paste an image: Ctrl+V with an image on the computer's clipboard (a screenshot, one copied in the browser) saves it in the open folder. A window proposes the name "Pasted image.png" ("(2)" if it exists) and shows type and size.
 - NEW — Owner column: user:group, the group fainter, sortable. Turned on from the menu of the column titles or in Settings › List.
