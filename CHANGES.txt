@@ -1,3 +1,6 @@
+v0.9.24
+- Changing tab in the order last used and going to the next or previous tab used Ctrl+Tab and Ctrl+PageDown / PageUp, which the browser keeps for its own tabs: they are now Alt+\ (the key left of 1, held for the list; Shift goes back) and Alt+PageDown / PageUp. The Ctrl keys still work where the browser lets them through.
+
 v0.9.23
 - NEW — Video and song keys in Quick Look: Space or K pauses, M mutes, J / L go back or forward 10 s, Shift+← / → 5 s, F full screen (Esc closes the preview). Where the browser lists a film's audio tracks, a menu chooses one (# goes to the next).
 - NEW — Columns Created, Last access, Resolution and Duration (menu of the column titles, or Settings › List). On DSM the creation date is the one DSM keeps; resolution and duration are read from the pictures, films and songs on the NAS as they come into view.

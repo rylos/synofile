@@ -780,7 +780,7 @@ export default {
   "Salva…": "Opslaan…",
   "Sblocca la scheda": "Tabblad losmaken",
   "Scheda successiva / precedente nella barra": "Volgend / vorig tabblad in de balk",
-  "Schede nell'ordine d'uso (tieni Ctrl per scegliere)": "Tabbladen in volgorde van gebruik (houd Ctrl ingedrukt om te kiezen)",
+  "Schede nell'ordine d'uso (tieni Alt per scegliere; \\ è il tasto a sinistra di 1)": "Tabbladen in volgorde van gebruik (houd Alt ingedrukt om te kiezen; \\ is de toets links van 1)",
   "Schede usate di recente": "Recent gebruikte tabbladen",
   "Scrivi almeno una condizione": "Geef minstens één voorwaarde op",
   "Scrivi un nome": "Geef een naam op",

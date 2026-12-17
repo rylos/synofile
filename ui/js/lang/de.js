@@ -780,7 +780,7 @@ export default {
   "Salva…": "Speichern…",
   "Sblocca la scheda": "Tab lösen",
   "Scheda successiva / precedente nella barra": "Nächster / vorheriger Tab in der Leiste",
-  "Schede nell'ordine d'uso (tieni Ctrl per scegliere)": "Tabs in der Reihenfolge der Nutzung (Strg halten zum Auswählen)",
+  "Schede nell'ordine d'uso (tieni Alt per scegliere; \\ è il tasto a sinistra di 1)": "Tabs in der Reihenfolge der Nutzung (Alt halten zum Auswählen; \\ ist die Taste links von 1)",
   "Schede usate di recente": "Zuletzt genutzte Tabs",
   "Scrivi almeno una condizione": "Mindestens eine Bedingung angeben",
   "Scrivi un nome": "Einen Namen eingeben",

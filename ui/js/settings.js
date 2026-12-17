@@ -15,8 +15,8 @@ const SECTIONS = [
 ];
 
 export const KEYS = [
-  ["Ctrl+T", "Nuova scheda"], ["Ctrl+W", "Chiudi scheda"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Schede nell'ordine d'uso (tieni Ctrl per scegliere)"],
-  ["Ctrl+PgGiù / Ctrl+PgSu", "Scheda successiva / precedente nella barra"], ["Ctrl+Shift+L", "Blocca la navigazione: l'altro pannello segue"], ["Alt+1…9", "Vai alla scheda"], ["Ctrl+Shift+T", "Riapri scheda chiusa"],
+  ["Ctrl+T", "Nuova scheda"], ["Ctrl+W", "Chiudi scheda"], ["Alt+\\ / Alt+Shift+\\", "Schede nell'ordine d'uso (tieni Alt per scegliere; \\ è il tasto a sinistra di 1)"],
+  ["Alt+PgGiù / Alt+PgSu", "Scheda successiva / precedente nella barra"], ["Ctrl+Shift+L", "Blocca la navigazione: l'altro pannello segue"], ["Alt+1…9", "Vai alla scheda"], ["Ctrl+Shift+T", "Riapri scheda chiusa"],
   ["F3", "Doppio pannello"], ["Tab", "Altro pannello (con il doppio pannello)"], ["F5 / F6", "Copia / sposta nell'altro pannello"], ["Shift+F5 / Shift+F6", "Copia / sposta con verifica"], ["Ctrl+Shift+V", "Incolla con verifica"],
   ["Invio", "Apri"], ["Backspace / Alt+↑", "Cartella superiore"], ["Alt+← / Alt+→", "Indietro / avanti"],
   ["Spazio", "Anteprima rapida"], ["Ctrl+I", "Pannello informazioni"], ["Ctrl+H", "Mostra o nascondi i file nascosti"],

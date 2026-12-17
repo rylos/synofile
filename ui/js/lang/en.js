@@ -546,7 +546,7 @@ export default {
   "Salva…": "Save…",
   "Sblocca la scheda": "Unpin the tab",
   "Scheda successiva / precedente nella barra": "Next / previous tab in the bar",
-  "Schede nell'ordine d'uso (tieni Ctrl per scegliere)": "Tabs in the order last used (hold Ctrl to choose)",
+  "Schede nell'ordine d'uso (tieni Alt per scegliere; \\ è il tasto a sinistra di 1)": "Tabs in the order last used (hold Alt to choose; \\ is the key left of 1)",
   "Schede usate di recente": "Recently used tabs",
   "Scrivi almeno una condizione": "Write at least one condition",
   "Scrivi un nome": "Write a name",

@@ -780,7 +780,7 @@ export default {
   "Salva…": "Salvar…",
   "Sblocca la scheda": "Desafixar a aba",
   "Scheda successiva / precedente nella barra": "Aba seguinte / anterior na barra",
-  "Schede nell'ordine d'uso (tieni Ctrl per scegliere)": "Abas na ordem de uso (segure Ctrl para escolher)",
+  "Schede nell'ordine d'uso (tieni Alt per scegliere; \\ è il tasto a sinistra di 1)": "Abas na ordem de uso (segure Alt para escolher; \\ é a tecla à esquerda do 1)",
   "Schede usate di recente": "Abas usadas recentemente",
   "Scrivi almeno una condizione": "Escreva pelo menos uma condição",
   "Scrivi un nome": "Escreva um nome",

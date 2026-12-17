@@ -780,7 +780,7 @@ export default {
   "Salva…": "Guardar…",
   "Sblocca la scheda": "Soltar o separador",
   "Scheda successiva / precedente nella barra": "Separador seguinte / anterior na barra",
-  "Schede nell'ordine d'uso (tieni Ctrl per scegliere)": "Separadores pela ordem de uso (mantenha Ctrl para escolher)",
+  "Schede nell'ordine d'uso (tieni Alt per scegliere; \\ è il tasto a sinistra di 1)": "Separadores pela ordem de uso (mantenha Alt para escolher; \\ é a tecla à esquerda do 1)",
   "Schede usate di recente": "Separadores usados recentemente",
   "Scrivi almeno una condizione": "Escreva pelo menos uma condição",
   "Scrivi un nome": "Escreva um nome",

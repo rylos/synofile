@@ -780,7 +780,7 @@ export default {
   "Salva…": "Enregistrer…",
   "Sblocca la scheda": "Détacher l'onglet",
   "Scheda successiva / precedente nella barra": "Onglet suivant / précédent dans la barre",
-  "Schede nell'ordine d'uso (tieni Ctrl per scegliere)": "Onglets dans l'ordre d'utilisation (maintenez Ctrl pour choisir)",
+  "Schede nell'ordine d'uso (tieni Alt per scegliere; \\ è il tasto a sinistra di 1)": "Onglets dans l'ordre d'utilisation (maintenez Alt pour choisir ; \\ est la touche à gauche de 1)",
   "Schede usate di recente": "Onglets utilisés récemment",
   "Scrivi almeno una condizione": "Indiquez au moins une condition",
   "Scrivi un nome": "Indiquez un nom",

@@ -780,7 +780,7 @@ export default {
   "Salva…": "Guardar…",
   "Sblocca la scheda": "Desfijar la pestaña",
   "Scheda successiva / precedente nella barra": "Pestaña siguiente / anterior en la barra",
-  "Schede nell'ordine d'uso (tieni Ctrl per scegliere)": "Pestañas en orden de uso (mantén Ctrl para elegir)",
+  "Schede nell'ordine d'uso (tieni Alt per scegliere; \\ è il tasto a sinistra di 1)": "Pestañas en orden de uso (mantén Alt para elegir; \\ es la tecla a la izquierda del 1)",
   "Schede usate di recente": "Pestañas usadas recientemente",
   "Scrivi almeno una condizione": "Escribe al menos una condición",
   "Scrivi un nome": "Escribe un nombre",

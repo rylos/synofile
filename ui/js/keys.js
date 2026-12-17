@@ -58,8 +58,11 @@ export const keyMethods = {
       if (ctrl && e.shiftKey && k.toLowerCase() === "t") return run(() => this.reopenTab());
       if (ctrl && k.toLowerCase() === "w") return run(() => this.closeTab());
       if (this.picking && k === "Escape") return run(() => this.picking.done(false));
-      if (ctrl && k === "Tab") return run(() => this.usedTab(e.shiftKey ? -1 : 1));
-      if ((ctrl && k === "PageDown") || (ctrl && k === "PageUp")) return run(() => this.cycleTab(k === "PageUp" ? -1 : 1));
+      // the browser keeps Ctrl+Tab and Ctrl+PageDown for its own tabs: Alt and the key left of 1
+      // (\ on an Italian keyboard, ` on an English one), held for the list; Alt+PageDown / PageUp
+      if (e.altKey && !ctrl && e.code === "Backquote") return run(() => this.usedTab(e.shiftKey ? -1 : 1, "Alt"));
+      if (ctrl && k === "Tab") return run(() => this.usedTab(e.shiftKey ? -1 : 1, "Control"));
+      if ((e.altKey || ctrl) && (k === "PageDown" || k === "PageUp")) return run(() => this.cycleTab(k === "PageUp" ? -1 : 1));
       if (e.altKey && /^[1-9]$/.test(k)) return run(() => this.switchTab(this.tabs[Math.min(+k, this.tabs.length) - 1]));
       if (ctrl && k === ",") return run(() => openSettings());
       if (ctrl && k.toLowerCase() === "j") return run(() => transfers.showDrawer());

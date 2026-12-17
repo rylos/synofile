@@ -155,10 +155,11 @@ export const tabMethods = {
   },
 
   /**
-   * Ctrl+Tab: the tabs in the order they were last used, listed while Ctrl is held;
-   * letting it go opens the one picked (Ctrl+PageDown/PageUp follow the bar instead).
+   * Alt+\\ (Ctrl+Tab where the browser lets it through): the tabs in the order they were last
+   * used, listed while the key is held; letting it go opens the one picked (Alt+PageDown/PageUp
+   * follow the bar instead).
    */
-  usedTab(d) {
+  usedTab(d, hold = "Control") {
     const list = [...(this.used || []).filter((x) => this.tabs.includes(x)), ...this.tabs.filter((x) => !this.used?.includes(x))];
     if (list.length < 2) return;
     if (!this.picking) {
@@ -172,7 +173,8 @@ export const tabMethods = {
         el.remove();
         if (ok) this.switchTab(pick.list[pick.i]);
       };
-      const up = (e) => e.key === "Control" && done(true);
+      // letting the key held go opens the tab picked
+      const up = (e) => e.key === hold && done(true);
       const cancel = () => done(false);
       addEventListener("keyup", up, true);
       addEventListener("blur", cancel);

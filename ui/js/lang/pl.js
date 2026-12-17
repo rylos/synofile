@@ -780,7 +780,7 @@ export default {
   "Salva…": "Zapisz…",
   "Sblocca la scheda": "Odepnij kartę",
   "Scheda successiva / precedente nella barra": "Następna / poprzednia karta na pasku",
-  "Schede nell'ordine d'uso (tieni Ctrl per scegliere)": "Karty w kolejności użycia (przytrzymaj Ctrl, aby wybrać)",
+  "Schede nell'ordine d'uso (tieni Alt per scegliere; \\ è il tasto a sinistra di 1)": "Karty w kolejności użycia (przytrzymaj Alt, aby wybrać; \\ to klawisz na lewo od 1)",
   "Schede usate di recente": "Ostatnio używane karty",
   "Scrivi almeno una condizione": "Podaj co najmniej jeden warunek",
   "Scrivi un nome": "Podaj nazwę",
