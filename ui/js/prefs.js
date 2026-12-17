@@ -19,7 +19,7 @@ export const DEFAULTS = {
   binarySizes: true,
   relativeDates: false,
   fullDates: false,
-  columns: { mode: true, size: true, mtime: true, kind: false },
+  columns: { mode: true, owner: false, size: true, mtime: true, kind: false },
   colWidths: {}, // column → the width given by dragging, in pixels
   singleClick: false,
   vimKeys: false,

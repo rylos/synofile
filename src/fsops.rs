@@ -37,6 +37,11 @@ pub struct Entry {
     /// for a recycle bin: whether something is in it
     #[serde(skip_serializing_if = "Option::is_none")]
     pub full: Option<bool>,
+    /// owner and group, named in the listing's `users` and `groups`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gid: Option<u32>,
 }
 
 fn kind(meta: &Metadata) -> char {
@@ -55,7 +60,7 @@ fn kind(meta: &Metadata) -> char {
 pub fn entry(path: &Path, name: String, meta: &Metadata) -> Entry {
     let kind = kind(meta);
     let link_dir = kind == 'l' && fs::metadata(path).is_ok_and(|m| m.is_dir());
-    Entry { name, kind, size: if kind == 'd' { 0 } else { meta.len() }, mtime: meta.mtime(), mode: meta.mode() & 0o7777, link_dir, thumb: false, readonly: kind == 'd' && readonly_subvolume(path, meta), full: None }
+    Entry { name, kind, size: if kind == 'd' { 0 } else { meta.len() }, mtime: meta.mtime(), mode: meta.mode() & 0o7777, link_dir, thumb: false, readonly: kind == 'd' && readonly_subvolume(path, meta), full: None, uid: Some(meta.uid()), gid: Some(meta.gid()) }
 }
 
 /// Whether a folder is the top of a read-only btrfs subvolume: a snapshot
@@ -79,6 +84,25 @@ fn readonly_subvolume(path: &Path, meta: &Metadata) -> bool {
 pub struct Listing {
     pub entries: Vec<Entry>,
     pub writable: bool,
+    /// the names of the owners and groups of the entries, once each
+    pub users: Names,
+    pub groups: Names,
+}
+
+type Names = std::collections::BTreeMap<u32, String>;
+
+/// The names of the owners and groups of `entries`, each looked up once.
+fn owner_names<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> (Names, Names) {
+    let (mut users, mut groups) = (Names::new(), Names::new());
+    for e in entries {
+        if let Some(u) = e.uid {
+            users.entry(u).or_insert_with(|| crate::identity::user_name(u).unwrap_or_else(|| u.to_string()));
+        }
+        if let Some(g) = e.gid {
+            groups.entry(g).or_insert_with(|| crate::identity::group_name(g).unwrap_or_else(|| g.to_string()));
+        }
+    }
+    (users, groups)
 }
 
 pub fn list(dir: &Path) -> Result<Listing, ApiError> {
@@ -105,7 +129,8 @@ pub fn list(dir: &Path) -> Result<Listing, ApiError> {
         }
         entries.push(e);
     }
-    Ok(Listing { entries, writable: access(dir, libc::W_OK | libc::X_OK) })
+    let (users, groups) = owner_names(&entries);
+    Ok(Listing { entries, writable: access(dir, libc::W_OK | libc::X_OK), users, groups })
 }
 
 /// Whether a folder shows anything: read up to the first name that counts,
@@ -225,8 +250,8 @@ pub fn details(path: &Path) -> Result<Details, ApiError> {
         atime: meta.atime(),
         ctime: meta.ctime(),
         mode: meta.permissions().mode() & 0o7777,
-        owner: crate::identity::names("/etc/passwd", meta.uid()).unwrap_or_else(|| meta.uid().to_string()),
-        group: crate::identity::names("/etc/group", meta.gid()).unwrap_or_else(|| meta.gid().to_string()),
+        owner: crate::identity::user_name(meta.uid()).unwrap_or_else(|| meta.uid().to_string()),
+        group: crate::identity::group_name(meta.gid()).unwrap_or_else(|| meta.gid().to_string()),
         inode: meta.ino(),
         links: meta.nlink(),
         target,
@@ -421,6 +446,15 @@ pub struct SearchResult {
     pub hits: Vec<Hit>,
     pub scanned: u64,
     pub partial: bool,
+    pub users: Names,
+    pub groups: Names,
+}
+
+impl SearchResult {
+    fn new(hits: Vec<Hit>, scanned: u64, partial: bool) -> Self {
+        let (users, groups) = owner_names(hits.iter().map(|h| &h.entry));
+        Self { hits, scanned, partial, users, groups }
+    }
 }
 
 /// What the search below a folder looks for: words that must all appear
@@ -483,7 +517,7 @@ pub fn search(root: &Path, pattern: &Pattern, limit: usize, budget: Duration, fi
         let Ok(rd) = fs::read_dir(root.join(&rel)) else { continue };
         for item in rd.flatten() {
             if (scanned.is_multiple_of(256) && Instant::now() > deadline) || hits.len() >= limit {
-                return SearchResult { hits, scanned, partial: true };
+                return SearchResult::new(hits, scanned, true);
             }
             let name = item.file_name().to_string_lossy().into_owned();
             if is_system_name(&name) || name == crate::shares::RECYCLE || name == "#snapshot" {
@@ -500,7 +534,7 @@ pub fn search(root: &Path, pattern: &Pattern, limit: usize, budget: Duration, fi
             }
         }
     }
-    SearchResult { hits, scanned, partial: false }
+    SearchResult::new(hits, scanned, false)
 }
 
 /// Space on the filesystem holding `path`: (free for the user, total).

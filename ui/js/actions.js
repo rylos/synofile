@@ -5,10 +5,10 @@
 import { api } from "./api.js";
 import { prefs } from "./prefs.js";
 import { t, tn, count } from "./i18n.js";
-import { esc, int, baseName, parentOf, joinPath, isDirLike } from "./format.js";
+import { esc, int, size, baseName, parentOf, joinPath, isDirLike } from "./format.js";
 import { svg, glyph, previewKind, archiveStem, isDsmFolder } from "./icons.js";
 import { isBrowsable, archiveOf, readOnlyToast } from "./archive.js";
-import { $, toast, errorToast, confirmBox, promptBox, pickFolder, copyText, dialog } from "./ui.js";
+import { $, toast, errorToast, confirmBox, promptBox, pickFolder, copyText, writeClipboard, dialog } from "./ui.js";
 import * as transfers from "./transfers.js";
 import { upload, fromInput } from "./uploads.js";
 import { quickLook } from "./preview.js";
@@ -161,9 +161,39 @@ export const actionMethods = {
     const list = pane.targets().filter((e) => !e.share && !(op === "cut" && (e.readonly || isDsmFolder(e) || pane.writable === false)));
     if (!list.length) return;
     this.clipboard = { op, paths: list.map((e) => e.path), from: pane.path };
+    // the computer's clipboard gets the paths: an image copied before is no longer what Ctrl+V pastes
+    writeClipboard(list.map((e) => e.path).join("\n")).catch(() => {});
     toast(t(op === "cut" ? "{n} pronti da spostare: incolla con Ctrl+V" : "{n} pronti da copiare: incolla con Ctrl+V", { n: count(list.length, "elemento", "elementi", int) }), { timeout: 2200 });
     this.allPanes().forEach((p) => p.paint());
     pane.renderStatus();
+  },
+
+  /** An image from the computer's clipboard, saved in the folder under a name the user confirms. */
+  async pasteImage(pane, file, ext) {
+    const dest = pane.path;
+    if (pane.archive) return readOnlyToast();
+    if (dest === "/" || pane.writable === false) return;
+    // the first of "Pasted image.png", "Pasted image (2).png"… the folder does not have
+    const stem = t("Immagine incollata");
+    const names = [`${stem}.${ext}`, ...Array.from({ length: 49 }, (_, i) => `${stem} (${i + 2}).${ext}`)];
+    let value = names[0];
+    try {
+      const taken = new Set((await api.exists(dest, names)).taken.map((x) => x.name));
+      value = names.find((n) => !taken.has(n)) || value;
+    } catch {}
+    const name = await promptBox({
+      title: t("Incolla immagine"),
+      label: t("Nome"),
+      value,
+      ok: t("Salva"),
+      icon: "paste",
+      note: t("Immagine {t}, {s}", { t: ext.toUpperCase(), s: size(file.size) }),
+      select: (v) => [0, Math.max(0, v.lastIndexOf(".")) || v.length],
+      validate: (v) => (!v.trim() || v.includes("/") ? t("Nome non valido") : null),
+    });
+    if (!name) return;
+    // a name the folder has: the upload asks, as for any file from the computer
+    upload(dest, [{ file, rel: name.trim() }], () => this.refreshFolders([dest]));
   },
 
   paste(pane = this.pane, dest = pane.path, verify = false) {

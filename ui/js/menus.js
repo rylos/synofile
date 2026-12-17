@@ -190,6 +190,7 @@ export const menuMethods = {
     openMenu(x, y, [
       { title: t("Colonne") },
       { label: (c.mode ? "✓ " : "") + t("Permessi"), action: () => toggle("mode") },
+      { label: (c.owner ? "✓ " : "") + t("Proprietario"), action: () => toggle("owner") },
       { label: (c.size ? "✓ " : "") + t("Dimensione"), action: () => toggle("size") },
       { label: (c.mtime ? "✓ " : "") + t("Modificato"), action: () => toggle("mtime") },
       { label: (c.kind ? "✓ " : "") + t("Tipo"), action: () => toggle("kind") },

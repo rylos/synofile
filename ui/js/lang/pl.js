@@ -703,4 +703,8 @@ export default {
   "Sposta in «{name}»": "Przenieś do „{name}”",
   "Estrai in «{name}»": "Wypakuj do „{name}”",
   "Scegli cosa fare in «{name}»": "Wybierz, co zrobić w „{name}”",
+  "Colonna Proprietario": "Kolumna Właściciel",
+  "Immagine incollata": "Wklejony obraz",
+  "Incolla immagine": "Wklej obraz",
+  "Immagine {t}, {s}": "Obraz {t}, {s}",
 };

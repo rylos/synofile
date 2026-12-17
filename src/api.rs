@@ -443,7 +443,7 @@ fn as_user(req: &Request, out: &mut impl Write, user: &User, shares: &[Share], c
             let space = fsops::space(&r.real).map(|(free, total)| json!({"free": free, "total": total}));
             reply(
                 out,
-                &json!({ "entries": listing.entries, "writable": listing.writable, "space": space, "recycle": r.share.recycle }),
+                &json!({ "entries": listing.entries, "writable": listing.writable, "space": space, "recycle": r.share.recycle, "users": listing.users, "groups": listing.groups }),
             )
         }
         "stat" => {

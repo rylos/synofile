@@ -468,4 +468,8 @@ export default {
   "Sposta in «{name}»": "Move to “{name}”",
   "Estrai in «{name}»": "Extract to “{name}”",
   "Scegli cosa fare in «{name}»": "Choose what to do in “{name}”",
+  "Colonna Proprietario": "Owner column",
+  "Immagine incollata": "Pasted image",
+  "Incolla immagine": "Paste image",
+  "Immagine {t}, {s}": "{t} image, {s}",
 };

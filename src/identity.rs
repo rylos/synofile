@@ -52,6 +52,34 @@ fn parse(passwd: &str, groups: &str, name: &str) -> Option<User> {
     Some(User { name: fields[0].to_string(), uid, gid, groups: list, home: PathBuf::from(fields[5]) })
 }
 
+/// The name of a user through the system's lookup (local, domain and LDAP users), else /etc/passwd.
+pub fn user_name(uid: u32) -> Option<String> {
+    let mut buf = vec![0 as libc::c_char; 16384];
+    // SAFETY: a zeroed passwd and a buffer of the length given, filled by the call
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut out: *mut libc::passwd = std::ptr::null_mut();
+    let rc = unsafe { libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
+    if rc == 0 && !out.is_null() && !pw.pw_name.is_null() {
+        // SAFETY: a C string inside `buf`, which lives until here
+        return Some(unsafe { std::ffi::CStr::from_ptr(pw.pw_name) }.to_string_lossy().into_owned());
+    }
+    names("/etc/passwd", uid)
+}
+
+/// The name of a group, the same way as `user_name`.
+pub fn group_name(gid: u32) -> Option<String> {
+    let mut buf = vec![0 as libc::c_char; 65536];
+    // SAFETY: as in user_name
+    let mut gr: libc::group = unsafe { std::mem::zeroed() };
+    let mut out: *mut libc::group = std::ptr::null_mut();
+    let rc = unsafe { libc::getgrgid_r(gid, &mut gr, buf.as_mut_ptr(), buf.len(), &mut out) };
+    if rc == 0 && !out.is_null() && !gr.gr_name.is_null() {
+        // SAFETY: as in user_name
+        return Some(unsafe { std::ffi::CStr::from_ptr(gr.gr_name) }.to_string_lossy().into_owned());
+    }
+    names("/etc/group", gid)
+}
+
 /// The names behind uids and gids, for the properties dialog.
 pub fn names(file: &str, id: u32) -> Option<String> {
     let text = fs::read_to_string(file).ok()?;

@@ -703,4 +703,8 @@ export default {
   "Sposta in «{name}»": "Déplacer dans « {name} »",
   "Estrai in «{name}»": "Extraire dans « {name} »",
   "Scegli cosa fare in «{name}»": "Choisir que faire dans « {name} »",
+  "Colonna Proprietario": "Colonne Propriétaire",
+  "Immagine incollata": "Image collée",
+  "Incolla immagine": "Coller l'image",
+  "Immagine {t}, {s}": "Image {t}, {s}",
 };

@@ -1,3 +1,10 @@
+v0.9.21
+- NEW — Paste an image: Ctrl+V with an image on the computer's clipboard (a screenshot, one copied in the browser) saves it in the open folder. A window proposes the name "Pasted image.png" ("(2)" if it exists) and shows type and size.
+- NEW — Owner column: user:group, the group fainter, sortable. Turned on from the menu of the column titles or in Settings › List.
+- NEW — Columns in a narrow pane: the owner and the type are cut with "…", then the columns go one by one (type, permissions, owner, date, size) so the name keeps its room.
+- Copying or cutting files in SynoFile also puts their paths on the computer's clipboard.
+- The numbers under the bar of a transfer no longer shift sideways while they change.
+
 v0.9.20
 - Search in the subfolders is now a small icon on the right of the filter field, lit while it is on (click or Ctrl+F): the word "subfolders" took room from the text. It also shows with two panes and in a narrow pane.
 

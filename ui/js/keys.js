@@ -8,8 +8,37 @@ import { isRemote } from "./conns.js";
 import { selectByPattern, selectDifferences } from "./select.js";
 import { undo } from "./undo.js";
 
+// the kinds of image a paste takes, the first one offered in this order
+const IMAGE_TYPES = [["image/png", "png"], ["image/jpeg", "jpg"], ["image/webp", "webp"], ["image/avif", "avif"], ["image/gif", "gif"], ["image/bmp", "bmp"], ["image/tiff", "tiff"], ["image/svg+xml", "svg"]];
+
 export const keyMethods = {
+  /** Ctrl+V with an image on the computer's clipboard (a screenshot, one copied in the browser): saved as a file of the folder. */
+  bindPaste() {
+    document.addEventListener("paste", (e) => {
+      if (document.querySelector("dialog[open]")) return;
+      const tag = e.target.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || e.target.isContentEditable) return;
+      const pane = this.pane;
+      const files = [...(e.clipboardData?.files || [])];
+      let image = null;
+      for (const [type, ext] of IMAGE_TYPES) {
+        const f = files.find((x) => x.type === type);
+        if (f) {
+          image = { file: f, ext };
+          break;
+        }
+      }
+      if (!pane || (!image && !this.pasteWait)) return;
+      e.preventDefault();
+      clearTimeout(this.pasteWait);
+      this.pasteWait = 0;
+      if (image) this.pasteImage(pane, image.file, image.ext);
+      else this.paste(pane);
+    });
+  },
+
   bindKeys() {
+    this.bindPaste();
     let lastG = 0;
     document.addEventListener("keydown", (e) => {
       if (document.querySelector("dialog[open]")) return;
@@ -60,7 +89,16 @@ export const keyMethods = {
       if (ctrl && k.toLowerCase() === "c") return run(() => this.setClipboard("copy", pane));
       if (ctrl && k.toLowerCase() === "x") return run(() => this.setClipboard("cut", pane));
       if (ctrl && e.shiftKey && k.toLowerCase() === "v") return run(() => this.paste(pane, pane.path, true));
-      if (ctrl && k.toLowerCase() === "v") return run(() => this.paste(pane));
+      if (ctrl && k.toLowerCase() === "v") {
+        // the paste event comes next: an image on the computer's clipboard goes in as a file
+        // (see bindPaste), else the items copied here; without the event, these after a moment
+        clearTimeout(this.pasteWait);
+        this.pasteWait = setTimeout(() => {
+          this.pasteWait = 0;
+          this.paste(pane);
+        }, 150);
+        return;
+      }
       if (ctrl && k.toLowerCase() === "d") return run(() => this.toggleFavorite(pane.path));
       if (ctrl && k.toLowerCase() === "u") return run(() => this.pickUpload("files", pane));
       if (ctrl && k.toLowerCase() === "r") return run(() => pane.reload());

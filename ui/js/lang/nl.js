@@ -703,4 +703,8 @@ export default {
   "Sposta in «{name}»": "Verplaatsen naar ‘{name}’",
   "Estrai in «{name}»": "Uitpakken naar ‘{name}’",
   "Scegli cosa fare in «{name}»": "Kies wat te doen in ‘{name}’",
+  "Colonna Proprietario": "Kolom Eigenaar",
+  "Immagine incollata": "Geplakte afbeelding",
+  "Incolla immagine": "Afbeelding plakken",
+  "Immagine {t}, {s}": "{t}-afbeelding, {s}",
 };

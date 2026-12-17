@@ -13,12 +13,17 @@ import { isHeic, HEIC_LIMIT, fillHeic } from "./heic.js";
 import { rememberArchive } from "./archive.js";
 import { isRemote } from "./conns.js";
 
+// `min`: as narrow as a column gets in a narrow pane; the owner and the type are cut with "…",
+// the others keep what they show
 const COLS = {
-  mode: { label: "Permessi", px: 92, min: 36, cls: "mono pm" },
+  mode: { label: "Permessi", px: 92, min: 84, cls: "mono pm" },
+  owner: { label: "Proprietario", px: 130, min: 48, cls: "own" },
   size: { label: "Dimensione", px: 84, min: 60, cls: "r sz" },
-  mtime: { label: "Modificato", px: 128, min: 36, cls: "mono dt" },
-  kind: { label: "Tipo", px: 130, min: 36, cls: "" },
+  mtime: { label: "Modificato", px: 128, min: 100, cls: "mono dt" },
+  kind: { label: "Tipo", px: 130, min: 48, cls: "" },
 };
+// when even those widths leave the name too little room, the columns go, in this order
+const DROP = ["kind", "mode", "owner", "mtime", "size"];
 
 // the room a column's title takes with the sort arrow, in the language of the page
 const titleWidths = new Map();
@@ -110,6 +115,8 @@ export class Pane {
     this.cursorShown = false; // the cursor stays unseen on opening a folder, until moved
     this.anchor = 0;
     this.filter = "";
+    // the room for the columns, measured with the pane (see measureRoom)
+    this.listWidth = Infinity;
     this.searchMode = false;
     this.search = null; // {query, results, partial, controller}; flat: the flat view
     this.flat = false;
@@ -228,7 +235,12 @@ export class Pane {
     });
     this.el.addEventListener("mousedown", () => this.app.activate(this), true);
     this.scroller.addEventListener("scroll", () => this.paint());
-    new ResizeObserver(() => this.paint()).observe(this.scroller);
+    new ResizeObserver(() => {
+      this.measureRoom();
+      // a column that comes or goes with the width: a new header too
+      if (this.view === "list" && this.columns().map((c) => c.width).join(" ") !== this.template) this.renderHead();
+      this.paint();
+    }).observe(this.scroller);
     new ResizeObserver(() => this.fitCrumbs()).observe(this.crumbsEl);
     this.bindColumnGrips();
     this.bindPointer();
@@ -409,6 +421,7 @@ export class Pane {
       mtime: (a, b) => a.mtime - b.mtime || collator.compare(a.name, b.name),
       kind: (a, b) => collator.compare(kindLabel(a), kindLabel(b)) || collator.compare(a.name, b.name),
       mode: (a, b) => a.mode - b.mode || collator.compare(a.name, b.name),
+      owner: (a, b) => collator.compare(a.owner || "", b.owner || "") || collator.compare(a.group || "", b.group || "") || collator.compare(a.name, b.name),
       dir: (a, b) => collator.compare(a.dir || "", b.dir || "") || collator.compare(a.name, b.name),
     }[key] || ((a, b) => collator.compare(a.name, b.name));
     const sorted = (items) => [...items].sort((a, b) => {
@@ -955,14 +968,31 @@ export class Pane {
     // with the folder column the name gives up some room first
     const cols = [{ key: "name", label: "Nome", width: this.search ? "minmax(120px, 1fr)" : "minmax(160px, 1fr)" }];
     if (this.search) cols.push({ key: "dir", label: "Cartella", width: "minmax(70px, .6fr)", cls: "" });
+    const extra = [];
     for (const [key, c] of Object.entries(COLS)) {
       if (!prefs.columns[key]) continue;
       const usual = Math.max(key === "mtime" && prefs.fullDates ? 164 : c.px, titleWidth(c.label));
       const px = this.colDrag?.key === key ? this.colDrag.px : Number(prefs.colWidths[key]) || usual;
       // in a narrow pane the columns shrink down to `min` before the name goes under its own
-      cols.push({ key, ...c, width: `minmax(${c.min}px, ${Math.max(c.min, px)}px)` });
+      const min = key === "mtime" && prefs.fullDates ? 150 : c.min;
+      extra.push({ key, ...c, min, width: `minmax(${min}px, ${Math.max(min, px)}px)` });
     }
-    return cols;
+    // then they go, one by one (see DROP)
+    const room = this.listWidth - cols.reduce((a, c) => a + parseInt(c.width.match(/\d+/)[0]) + 12, 0);
+    const need = () => extra.reduce((a, c) => a + c.min + 12, 0);
+    for (const key of DROP) {
+      if (need() <= room) break;
+      const i = extra.findIndex((c) => c.key === key);
+      if (i >= 0) extra.splice(i, 1);
+    }
+    return cols.concat(extra);
+  }
+
+  /** The room inside the rows, for the columns: the list's width less the strips and the rows' padding. */
+  measureRoom() {
+    const w = this.scroller.clientWidth;
+    const strip = parseFloat(getComputedStyle(this.viewEl).getPropertyValue("--strip")) || 0;
+    this.listWidth = w ? w - 2 * strip - 2 * 13 : Infinity;
   }
 
   /** The columns' widths by dragging the edge before each one in the header; a double click gives back the usual one. */
@@ -1113,6 +1143,10 @@ export class Pane {
         return `<div class="cell ${c.cls}${prefs.todayHighlight && isToday(e.mtime) ? " today" : ""}" title="${esc(dateTime(e.mtime))}">${esc(prefs.relativeDates ? relative(e.mtime, prefs.fullDates) : ezaDate(e.mtime, prefs.fullDates))}</div>`;
       case "kind":
         return `<div class="cell" style="color:var(--muted)">${esc(kindLabel(e))}</div>`;
+      case "owner":
+        // user:group; where the column is narrow the group goes first, then the user is cut
+        if (!e.owner) return `<div class="cell"><span class="dash">-</span></div>`;
+        return `<div class="cell own" title="${esc(e.owner)}:${esc(e.group || "")}"><span class="u">${esc(e.owner)}</span>${e.group ? `<span class="g">:${esc(e.group)}</span>` : ""}</div>`;
     }
     return "";
   }

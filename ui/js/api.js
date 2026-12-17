@@ -228,11 +228,20 @@ export async function dsm(apiName, method, params = {}, version = 1) {
   }
 }
 
+/** Each item gets the names of its owner and group, which the NAS sends once for the whole list. */
+function named(data, items) {
+  if (data.users) for (const e of items || []) {
+    if (e.uid != null) e.owner = data.users[e.uid] ?? String(e.uid);
+    if (e.gid != null) e.group = data.groups?.[e.gid] ?? String(e.gid);
+  }
+  return data;
+}
+
 export const api = {
   init: () => call("init"),
   whoami: () => call("whoami"),
   shares: () => call("shares"),
-  list: (path) => call("list", { params: { path } }),
+  list: (path) => call("list", { params: { path } }).then((d) => named(d, d.entries)),
   stat: (path, signal) => call("stat", { params: { path }, signal }),
   checksum: (path, algo, onLine, signal) => stream("checksum", { path, algo }, onLine, signal),
   duplicates: (path, by, min, onLine, signal) => stream("duplicates", { path, by, min }, onLine, signal),
@@ -243,7 +252,7 @@ export const api = {
   mkdir: (path, name, parents) => call("mkdir", { params: { path, name, parents: parents ? 1 : undefined }, body: {} }),
   rename: (path, name) => call("rename", { params: { path, name }, body: {} }),
   renames: (path, pairs) => call("renames", { params: { path }, body: { pairs } }),
-  search: (path, q, signal, extra = {}) => call("search", { params: { path, q, ...extra }, signal }),
+  search: (path, q, signal, extra = {}) => call("search", { params: { path, q, ...extra }, signal }).then((d) => named(d, d.hits)),
   text: (path) => call("text", { params: { path } }),
   editOpen: (path) => call("edit", { params: { path } }),
   editSave: (path, text, stamp, force) => call("edit/save", { params: { path, stamp, force: force ? 1 : undefined }, body: text, raw: true }),

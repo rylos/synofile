@@ -703,4 +703,8 @@ export default {
   "Sposta in «{name}»": "Nach „{name}“ verschieben",
   "Estrai in «{name}»": "Nach „{name}“ entpacken",
   "Scegli cosa fare in «{name}»": "Auswählen, was in „{name}“ geschehen soll",
+  "Colonna Proprietario": "Spalte Besitzer",
+  "Immagine incollata": "Eingefügtes Bild",
+  "Incolla immagine": "Bild einfügen",
+  "Immagine {t}, {s}": "{t}-Bild, {s}",
 };

@@ -329,6 +329,10 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .cell.r { text-align: right; font-variant-numeric: tabular-nums; }
 .cell.mono { font-family: var(--mono); font-size: .93em; }
+/* owner:group on one line; where it does not fit the group drops to a hidden second line, then the user is cut */
+.cell.own { display: flex; flex-wrap: wrap; height: 1.5em; line-height: 1.5em; color: var(--muted); }
+.cell.own > * { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cell.own .g { color: var(--faint); }
 .name-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
 /* the lines of the tree, over the whole height of the row, cut where the name column ends */
 .row .branch { position: absolute; grid-column: 1; left: 0; top: -1px; width: 100%; height: var(--row); overflow: hidden; pointer-events: none; }
@@ -756,7 +760,7 @@ dialog.xfer { max-width: min(96vw, 520px); }
 .xf-pct .side .bytes { font-size: 12.5px; font-weight: 600; }
 .xf-pct .side .bytes span { color: var(--muted); font-weight: 400; }
 .xf-pct .side .files { color: var(--muted); font-size: 11px; }
-.xf-substate { color: var(--muted); font-size: 11px; margin-top: 3px; display: flex; justify-content: space-between; gap: 10px; }
+.xf-substate { color: var(--muted); font-size: 11px; margin-top: 3px; display: flex; justify-content: space-between; gap: 10px; font-variant-numeric: tabular-nums; }
 
 .xf-chart {
   position: relative; height: 84px; margin: 6px 0; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); overflow: hidden;
