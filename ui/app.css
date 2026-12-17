@@ -666,6 +666,11 @@ dialog.quick::backdrop { background: rgba(4, 5, 8, .82); backdrop-filter: blur(4
 .ql-head .icon-btn { color: #c9ced8; }
 .ql-tracks select { background: rgba(255,255,255,.08); color: #e4e7ec; border: 1px solid rgba(255,255,255,.16); border-radius: 7px; padding: 4px 8px; font-size: 12.5px; max-width: 220px; }
 .ql-tracks select option { color: initial; }
+.ql-head .ql-stats-btn.on { color: var(--accent); background: rgba(255,255,255,.08); }
+.ql-stats { position: absolute; left: 70px; top: 6px; z-index: 2; padding: 8px 12px; border-radius: 8px; background: rgba(8, 10, 14, .78); color: #e4e7ec; font: 11.5px var(--mono); pointer-events: none; }
+.ql-stats dl { display: grid; grid-template-columns: auto auto; gap: 2px 12px; margin: 0; }
+.ql-stats dt { color: #98a2b3; }
+.ql-stats dd { margin: 0; font-variant-numeric: tabular-nums; }
 .ql-body { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 0 60px 24px; position: relative; }
 .ql-body img, .ql-body video { max-width: 100%; max-height: 100%; border-radius: 6px; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
 .ql-body audio { width: min(560px, 90%); }

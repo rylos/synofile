@@ -817,4 +817,11 @@ export default {
   "titolo": "título",
   "uno spazio": "um espaço",
   "{n} spazi": "{n} espaços",
+  "Buffer": "Buffer",
+  "Dettagli tecnici": "Detalhes técnicos",
+  "Formato": "Formato",
+  "Fotogrammi al secondo": "Fotogramas por segundo",
+  "Fotogrammi persi": "Fotogramas perdidos",
+  "Tracce audio": "Faixas de áudio",
+  "Avanzamento": "Progresso",
 };

@@ -2,8 +2,8 @@
 // folder; the arrows move to the previous and next file.
 
 import { api } from "./api.js";
-import { t, count } from "./i18n.js";
-import { esc, size, dateTime, int } from "./format.js";
+import { t, count, LOCALE } from "./i18n.js";
+import { esc, size, dateTime, int, shortDuration } from "./format.js";
 import { svg, iconHTML, kindLabel, previewKind } from "./icons.js";
 import { h, $ } from "./ui.js";
 import { isHeic, heicURL } from "./heic.js";
@@ -24,6 +24,7 @@ export function quickLook(pane, onDownload) {
         <button class="icon-btn zfit" title="${t("Adatta alla finestra")} (0)">${svg("fit")}</button>
       </div>
       <div class="ql-tracks" hidden></div>
+      <button class="icon-btn ql-stats-btn" hidden title="${t("Dettagli tecnici")} (I)" aria-pressed="false">${svg("info")}</button>
       <button class="icon-btn dl" title="${t("Scarica")}">${svg("download")}</button>
       <button class="icon-btn open" title="${t("Apri in una nuova scheda del browser")}">${svg("external")}</button>
       <button class="icon-btn close" title="${t("Chiudi")} (Esc)">${svg("close")}</button></div>
@@ -48,6 +49,8 @@ export function quickLook(pane, onDownload) {
     pane.selectPath(e.path);
     $(".ql-head b", dlg).textContent = e.name;
     $(".ql-tracks", dlg).hidden = true;
+    $(".ql-stats-btn", dlg).hidden = !/^(video|audio)$/.test(previewKind(e));
+    stopStats();
     $(".ql-head small", dlg).textContent = `${kindLabel(e)} · ${size(e.size)} · ${dateTime(e.mtime)} · ${index + 1}/${files.length}`;
     $(".prev", dlg).hidden = index === 0;
     $(".next", dlg).hidden = index === files.length - 1;
@@ -83,9 +86,11 @@ export function quickLook(pane, onDownload) {
       body.append(h(`<video src="${src}" controls autoplay></video>`));
       body.querySelector("video").onerror = () => nothing(e, t("Il browser non sa riprodurre questo formato."));
       mediaTracks(body.querySelector("video"));
+      startStats();
     } else if (kind === "audio") {
       body.append(h(`<div style="text-align:center">${iconHTML(e, "keep").replace('class="gi', 'style="font-size:96px;display:block;margin-bottom:20px" class="gi')}<audio src="${src}" controls autoplay></audio></div>`));
       mediaTracks(body.querySelector("audio"));
+      startStats();
     } else if (isBrowsable(e) && !pane.archive) {
       // like flea: what is inside, at a glance; Enter opens it as a folder
       body.append(h(`<div class="ql-wait">${t("Caricamento…")}</div>`));
@@ -149,6 +154,60 @@ export function quickLook(pane, onDownload) {
     }, { once: true });
   };
   const media = () => body.querySelector("video, audio");
+  // the technical details of a film or song (ⓘ or I): what ffmpeg on the NAS says of the
+  // file, and what the player does now, every half second
+  let statsOn = false;
+  let statsTimer = 0;
+  const described = new Map();
+  const stopStats = () => {
+    clearInterval(statsTimer);
+    statsTimer = 0;
+    body.querySelector(".ql-stats")?.remove();
+  };
+  const startStats = async () => {
+    stopStats();
+    const m = media();
+    const e = files[index];
+    if (!statsOn || !m) return;
+    const box = h(`<div class="ql-stats" role="status"></div>`);
+    body.append(box);
+    if (!described.has(e.path)) described.set(e.path, api.media(e.path).catch(() => ({})));
+    const info = await described.get(e.path);
+    if (files[index] !== e || !box.isConnected) return;
+    const n = (v, d = 0) => Number(v).toLocaleString(LOCALE, { maximumFractionDigits: d });
+    const draw = () => {
+      const rows = [];
+      const add = (k, v) => v && rows.push(`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`);
+      add(t("Formato"), e.name.split(".").pop().toUpperCase());
+      if (m.tagName === "VIDEO") {
+        const v = info.video || {};
+        add(t("Video"), [v.codec, v.hdr].filter(Boolean).join(" · "));
+        add(t("Risoluzione"), m.videoWidth ? `${m.videoWidth} × ${m.videoHeight}` : info.width && `${info.width} × ${info.height}`);
+        add(t("Fotogrammi al secondo"), v.fps && n(v.fps, 3));
+        const q = m.getVideoPlaybackQuality?.();
+        if (q) add(t("Fotogrammi persi"), `${n(q.droppedVideoFrames)} / ${n(q.totalVideoFrames)}`);
+      }
+      const a = info.audio || {};
+      add(t("Audio"), [a.codec, a.rate && `${n(a.rate / 1000, 1)} kHz`, a.channels].filter(Boolean).join(" · "));
+      if (info.audioTracks > 1) add(t("Tracce audio"), n(info.audioTracks));
+      if (info.subtitles) add(t("Sottotitoli"), n(info.subtitles));
+      add(t("Bitrate"), info.bitrate && `${n(info.bitrate)} kb/s`);
+      // how far ahead the browser has read
+      let ahead = 0;
+      for (let i = 0; i < m.buffered.length; i++) if (m.buffered.start(i) <= m.currentTime && m.currentTime <= m.buffered.end(i)) ahead = m.buffered.end(i) - m.currentTime;
+      add(t("Buffer"), `${n(ahead, 1)} s`);
+      add(t("Avanzamento"), `${shortDuration(m.currentTime * 1000)} / ${isFinite(m.duration) ? shortDuration(m.duration * 1000) : "—"}`);
+      box.innerHTML = `<dl>${rows.join("")}</dl>`;
+    };
+    draw();
+    statsTimer = setInterval(() => (box.isConnected ? draw() : stopStats()), 500);
+  };
+  const toggleStats = () => {
+    statsOn = !statsOn;
+    $(".ql-stats-btn", dlg).classList.toggle("on", statsOn);
+    $(".ql-stats-btn", dlg).setAttribute("aria-pressed", String(statsOn));
+    startStats();
+  };
   /** The keys of a playing film or song: true when the key was one of them. */
   const mediaKey = (e) => {
     const m = media();
@@ -157,6 +216,7 @@ export function quickLook(pane, onDownload) {
     const seek = (s) => (m.currentTime = Math.max(0, Math.min(m.duration || Infinity, m.currentTime + s)));
     if (k === " " || k === "k") m.paused ? m.play() : m.pause();
     else if (k === "m") m.muted = !m.muted;
+    else if (k === "i") toggleStats();
     else if (k === "j") seek(-10);
     else if (k === "l") seek(10);
     else if (e.shiftKey && k === "ArrowLeft") seek(-5);
@@ -188,6 +248,7 @@ export function quickLook(pane, onDownload) {
   $(".prev", dlg).onclick = () => move(-1);
   $(".next", dlg).onclick = () => move(1);
   $(".close", dlg).onclick = () => dlg.close();
+  $(".ql-stats-btn", dlg).onclick = () => toggleStats();
   $(".zin", dlg).onclick = () => viewer?.zoomIn();
   $(".zout", dlg).onclick = () => viewer?.zoomOut();
   $(".zfit", dlg).onclick = () => viewer?.fit();
@@ -210,6 +271,7 @@ export function quickLook(pane, onDownload) {
     if (e.target === body || (e.target.classList.contains("ql-stage") && !e.target.classList.contains("pannable"))) dlg.close();
   });
   dlg.addEventListener("close", () => {
+    stopStats();
     viewer?.destroy();
     body.innerHTML = "";
     dlg.remove();

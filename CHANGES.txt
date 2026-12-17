@@ -1,3 +1,6 @@
+v0.9.25
+- NEW — Technical details of a film or song in Quick Look (the ⓘ button or I): format, codec and HDR, resolution, frames per second, dropped frames, audio, tracks, subtitles, bitrate, how much is buffered and where the playback is, updated every half second.
+
 v0.9.24
 - Changing tab in the order last used and going to the next or previous tab used Ctrl+Tab and Ctrl+PageDown / PageUp, which the browser keeps for its own tabs: they are now Alt+\ (the key left of 1, held for the list; Shift goes back) and Alt+PageDown / PageUp. The Ctrl keys still work where the browser lets them through.
 

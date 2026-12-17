@@ -585,4 +585,11 @@ export default {
   "{n} spazi": "{n} spaces",
   "Vai alla scheda": "Go to tab",
   "Riapri scheda chiusa": "Reopen closed tab",
+  "Buffer": "Buffer",
+  "Dettagli tecnici": "Technical details",
+  "Formato": "Format",
+  "Fotogrammi al secondo": "Frames per second",
+  "Fotogrammi persi": "Dropped frames",
+  "Tracce audio": "Audio tracks",
+  "Avanzamento": "Progress",
 };

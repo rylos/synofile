@@ -817,4 +817,11 @@ export default {
   "titolo": "Titel",
   "uno spazio": "ein Leerzeichen",
   "{n} spazi": "{n} Leerzeichen",
+  "Buffer": "Puffer",
+  "Dettagli tecnici": "Technische Details",
+  "Formato": "Format",
+  "Fotogrammi al secondo": "Bilder pro Sekunde",
+  "Fotogrammi persi": "Verlorene Bilder",
+  "Tracce audio": "Audiospuren",
+  "Avanzamento": "Fortschritt",
 };
