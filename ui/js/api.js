@@ -246,6 +246,7 @@ export const api = {
   checksum: (path, algo, onLine, signal) => stream("checksum", { path, algo }, onLine, signal),
   duplicates: (path, by, min, onLine, signal) => stream("duplicates", { path, by, min }, onLine, signal),
   compare: (a, b, onLine, signal) => stream("compare", { a, b }, onLine, signal),
+  facts: (path, onLine, signal) => stream("facts", { path }, onLine, signal),
   media: (path, signal) => call("media", { params: { path }, signal }),
   usage: (paths) => call("usage", { body: { paths } }),
   space: (path) => call("space", { params: { path } }),

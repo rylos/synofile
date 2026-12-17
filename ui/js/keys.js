@@ -7,6 +7,7 @@ import { openSettings } from "./settings.js";
 import { isRemote } from "./conns.js";
 import { selectByPattern, selectDifferences } from "./select.js";
 import { undo } from "./undo.js";
+import { advancedSearch } from "./advsearch.js";
 
 // the kinds of image a paste takes, the first one offered in this order
 const IMAGE_TYPES = [["image/png", "png"], ["image/jpeg", "jpg"], ["image/webp", "webp"], ["image/avif", "avif"], ["image/gif", "gif"], ["image/bmp", "bmp"], ["image/tiff", "tiff"], ["image/svg+xml", "svg"]];
@@ -56,10 +57,14 @@ export const keyMethods = {
       if (ctrl && !e.shiftKey && k.toLowerCase() === "t") return run(() => this.newTab(this.newTabPath()));
       if (ctrl && e.shiftKey && k.toLowerCase() === "t") return run(() => this.reopenTab());
       if (ctrl && k.toLowerCase() === "w") return run(() => this.closeTab());
-      if ((ctrl && k === "Tab") || (ctrl && k === "PageDown") || (ctrl && k === "PageUp")) return run(() => this.cycleTab(k === "PageUp" || e.shiftKey ? -1 : 1));
+      if (this.picking && k === "Escape") return run(() => this.picking.done(false));
+      if (ctrl && k === "Tab") return run(() => this.usedTab(e.shiftKey ? -1 : 1));
+      if ((ctrl && k === "PageDown") || (ctrl && k === "PageUp")) return run(() => this.cycleTab(k === "PageUp" ? -1 : 1));
       if (e.altKey && /^[1-9]$/.test(k)) return run(() => this.switchTab(this.tabs[Math.min(+k, this.tabs.length) - 1]));
       if (ctrl && k === ",") return run(() => openSettings());
       if (ctrl && k.toLowerCase() === "j") return run(() => transfers.showDrawer());
+      if (ctrl && e.shiftKey && k.toLowerCase() === "l") return run(() => this.toggleLock());
+      if (ctrl && e.altKey && k.toLowerCase() === "f") return run(() => advancedSearch(this, pane));
       if (ctrl && e.shiftKey && k.toLowerCase() === "f") return run(() => pane.setFlat(!pane.flat));
       if (ctrl && k.toLowerCase() === "f") return run(() => {
         pane.setSearchMode(true);

@@ -15,12 +15,13 @@ const SECTIONS = [
 ];
 
 export const KEYS = [
-  ["Ctrl+T", "Nuova scheda"], ["Ctrl+W", "Chiudi scheda"], ["Ctrl+Tab / Ctrl+PgGiù", "Scheda successiva"],
-  ["Ctrl+Shift+Tab / Ctrl+PgSu", "Scheda precedente"], ["Alt+1…9", "Vai alla scheda"], ["Ctrl+Shift+T", "Riapri scheda chiusa"],
+  ["Ctrl+T", "Nuova scheda"], ["Ctrl+W", "Chiudi scheda"], ["Ctrl+Tab / Ctrl+Shift+Tab", "Schede nell'ordine d'uso (tieni Ctrl per scegliere)"],
+  ["Ctrl+PgGiù / Ctrl+PgSu", "Scheda successiva / precedente nella barra"], ["Ctrl+Shift+L", "Blocca la navigazione: l'altro pannello segue"], ["Alt+1…9", "Vai alla scheda"], ["Ctrl+Shift+T", "Riapri scheda chiusa"],
   ["F3", "Doppio pannello"], ["Tab", "Altro pannello (con il doppio pannello)"], ["F5 / F6", "Copia / sposta nell'altro pannello"], ["Shift+F5 / Shift+F6", "Copia / sposta con verifica"], ["Ctrl+Shift+V", "Incolla con verifica"],
   ["Invio", "Apri"], ["Backspace / Alt+↑", "Cartella superiore"], ["Alt+← / Alt+→", "Indietro / avanti"],
   ["Spazio", "Anteprima rapida"], ["Ctrl+I", "Pannello informazioni"], ["Ctrl+H", "Mostra o nascondi i file nascosti"],
-  ["Ctrl+L", "Scrivi un percorso"], ["/", "Filtro fuzzy della cartella"], ["Ctrl+F", "Cerca nelle sottocartelle"],
+  ["Ctrl+L", "Scrivi un percorso"], ["/", "Filtro fuzzy della cartella"], ["Ctrl+F", "Cerca nelle sottocartelle"], ["Ctrl+Alt+F", "Ricerca avanzata"],
+  ["Ctrl+Invio", "Nel filtro: seleziona i risultati"], ["Spazio / K, M, J / L, F", "Nell'anteprima di un video: pausa, muto, −10 / +10 s, schermo intero"],
   ["Ctrl+1 / Ctrl+2 / Ctrl+3", "Elenco / griglia / colonne"], ["Ctrl+B", "Barra laterale"], ["Ctrl+R", "Aggiorna"],
   ["Ctrl+C / Ctrl+X / Ctrl+V", "Copia / taglia / incolla"], ["Ctrl+A", "Seleziona tutto"], ["Ctrl+Shift+I", "Inverti selezione"], ["+ / −", "Seleziona o deseleziona per modello"], ["Ctrl+Z", "Annulla l'ultima rinomina, cartella nuova, spostamento o copia"], ["Ctrl+Shift+F", "Vista piatta: tutti i file delle sottocartelle"], ["Ctrl+Shift+D", "Seleziona le differenze tra i due pannelli"],
   ["Insert", "Seleziona e vai avanti"], ["F2", "Rinomina"], ["Ctrl+Shift+N", "Nuova cartella"],
@@ -75,7 +76,11 @@ function body(section) {
         row("Colonna Proprietario", "", sw("columns.owner")) +
         row("Colonna Dimensione", "", sw("columns.size")) +
         row("Colonna Modificato", "", sw("columns.mtime")) +
-        row("Colonna Tipo", "", sw("columns.kind"))
+        row("Colonna Tipo", "", sw("columns.kind")) +
+        row("Colonna Creato", "Quando l'elemento è stato creato", sw("columns.btime")) +
+        row("Colonna Ultimo accesso", "L'ultima lettura del file, se il volume la registra", sw("columns.atime")) +
+        row("Colonna Risoluzione", "Larghezza × altezza di foto e video", sw("columns.res")) +
+        row("Colonna Durata", "Di video e brani", sw("columns.dur"))
       );
     case "behaviour":
       return (

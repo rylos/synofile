@@ -46,6 +46,113 @@ pub fn describe(path: &Path) -> Value {
     Value::Object(out)
 }
 
+/// The size in pixels and the length of a picture, film or song, for the
+/// columns of a folder: as cheap as it can be (an image's header, the
+/// tracks of MP4/MOV/MKV), DSM's ffmpeg only for the other films and songs.
+/// None when it is neither.
+pub fn facts(path: &Path) -> Option<Value> {
+    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    let mut out = Map::new();
+    if is_image(ext) {
+        if let Some((w, h)) = image_size(path) {
+            out.insert("width".into(), json!(w));
+            out.insert("height".into(), json!(h));
+        } else {
+            // HEIC, RAW, TIFF: what the EXIF says
+            let all = describe(path);
+            for k in ["width", "height"] {
+                if let Some(v) = all.get(k) {
+                    out.insert(k.into(), v.clone());
+                }
+            }
+        }
+    } else if is_av(ext) {
+        if matches!(ext, "mp4" | "m4v" | "mov" | "3gp" | "mkv" | "webm" | "m4a")
+            && let Ok(ms) = std::fs::File::open(path).map_err(nom_exif::Error::from).and_then(MediaSource::seekable)
+            && let Ok(track) = MediaParser::new().parse_track(ms)
+        {
+            track_info(&track, &mut out);
+            out.retain(|k, _| matches!(k.as_str(), "width" | "height" | "duration"));
+        }
+        if !out.contains_key("duration")
+            && let Some(text) = ffmpeg(path)
+        {
+            for (k, v) in parse_ffmpeg(&text) {
+                if matches!(k.as_str(), "width" | "height" | "duration") {
+                    out.insert(k, v);
+                }
+            }
+        }
+    } else {
+        return None;
+    }
+    Some(Value::Object(out))
+}
+
+fn is_image(ext: &str) -> bool {
+    matches!(
+        ext,
+        "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "heic" | "heif" | "avif" | "tif" | "tiff"
+            | "dng" | "cr2" | "cr3" | "nef" | "arw" | "orf" | "rw2" | "raf"
+    )
+}
+
+/// Width and height from the first bytes of a PNG, GIF, BMP, WebP or JPEG.
+fn image_size(path: &Path) -> Option<(u64, u64)> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut head = [0u8; 64];
+    let n = f.read(&mut head).ok()?;
+    let head = &head[..n];
+    let be16 = |b: &[u8]| u16::from_be_bytes([b[0], b[1]]) as u64;
+    let le16 = |b: &[u8]| u16::from_le_bytes([b[0], b[1]]) as u64;
+    let be32 = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as u64;
+    let le32 = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64;
+    if n >= 24 && head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some((be32(&head[16..]), be32(&head[20..])));
+    }
+    if n >= 10 && (head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a")) {
+        return Some((le16(&head[6..]), le16(&head[8..])));
+    }
+    if n >= 26 && head.starts_with(b"BM") {
+        let h = i32::from_le_bytes([head[22], head[23], head[24], head[25]]);
+        return Some((le32(&head[18..]), h.unsigned_abs() as u64));
+    }
+    if n >= 30 && head.starts_with(b"RIFF") && &head[8..12] == b"WEBP" {
+        return match &head[12..16] {
+            b"VP8X" => Some((1 + (le32(&head[24..]) & 0xff_ffff), 1 + (le32(&head[27..]) & 0xff_ffff))),
+            b"VP8L" => {
+                let b = le32(&head[21..]);
+                Some((1 + (b & 0x3fff), 1 + ((b >> 14) & 0x3fff)))
+            }
+            b"VP8 " => Some((le16(&head[26..]) & 0x3fff, le16(&head[28..]) & 0x3fff)),
+            _ => None,
+        };
+    }
+    if n >= 4 && head.starts_with(&[0xff, 0xd8]) {
+        // the markers up to the first SOF; the EXIF block before it may be long
+        use std::io::{Seek, SeekFrom};
+        f.seek(SeekFrom::Start(2)).ok()?;
+        let mut r = std::io::BufReader::new(f);
+        for _ in 0..64 {
+            let mut m = [0u8; 4];
+            r.read_exact(&mut m).ok()?;
+            if m[0] != 0xff {
+                return None;
+            }
+            let len = be16(&m[2..]);
+            if (0xc0..=0xcf).contains(&m[1]) && !matches!(m[1], 0xc4 | 0xc8 | 0xcc) {
+                let mut sof = [0u8; 5];
+                r.read_exact(&mut sof).ok()?;
+                // the camera may have been turned: the EXIF orientation is in the info panel
+                return Some((be16(&sof[3..]), be16(&sof[1..])));
+            }
+            r.seek_relative(len as i64 - 2).ok()?;
+        }
+    }
+    None
+}
+
 fn is_av(ext: &str) -> bool {
     matches!(
         ext,
@@ -196,8 +303,27 @@ fn parse_ffmpeg(text: &str) -> Map<String, Value> {
     let mut out = Map::new();
     let mut subtitles = 0u32;
     let mut audio_tracks = 0u32;
+    // the file's own tags: the Metadata block before Duration (the streams have theirs after)
+    let mut tags = false;
+    let mut header = true;
     for line in text.lines().map(str::trim) {
+        if header && line == "Metadata:" {
+            tags = true;
+            continue;
+        }
+        if tags {
+            if let Some((k, v)) = line.split_once(" : ") {
+                let k = k.trim().to_lowercase();
+                let v = v.trim();
+                if matches!(k.as_str(), "title" | "artist" | "album" | "track") && !v.is_empty() && !out.contains_key(&k) {
+                    out.insert(k, json!(v));
+                }
+                continue;
+            }
+            tags = false;
+        }
         if let Some(rest) = line.strip_prefix("Duration:") {
+            header = false;
             let mut parts = rest.split(',').map(str::trim);
             if let Some(d) = parts.next().and_then(clock) {
                 out.insert("duration".into(), json!(round(d, 2)));
@@ -316,13 +442,44 @@ At least one output file must be specified";
 
     #[test]
     fn a_song_with_its_cover() {
-        let text = "  Duration: 00:03:21.05, start: 0.025057, bitrate: 320 kb/s
+        let text = "  Metadata:
+    title           : Canzone : due
+    ARTIST          : Io
+    track           : 3/12
+  Duration: 00:03:21.05, start: 0.025057, bitrate: 320 kb/s
     Stream #0:0: Audio: mp3, 44100 Hz, stereo, fltp, 320 kb/s
     Stream #0:1: Video: mjpeg (Baseline), yuvj420p(pc, bt470bg/unknown/unknown), 500x500 [SAR 1:1 DAR 1:1], 90k tbr, 90k tbn (attached pic)";
         let m = parse_ffmpeg(text);
         assert!(m.get("video").is_none() && m.get("width").is_none());
         assert_eq!(m["audio"]["codec"], json!("mp3"));
         assert_eq!(m["duration"], json!(201.05));
+        assert_eq!((m["title"].as_str(), m["artist"].as_str(), m["track"].as_str()), (Some("Canzone : due"), Some("Io"), Some("3/12")));
+    }
+
+    #[test]
+    fn reads_image_headers() {
+        let dir = std::env::temp_dir().join(format!("synofile-img-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("a.png");
+        let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        b.extend(640u32.to_be_bytes());
+        b.extend(480u32.to_be_bytes());
+        b.extend([8, 6, 0, 0, 0]);
+        std::fs::write(&png, &b).unwrap();
+        assert_eq!(image_size(&png), Some((640, 480)));
+        let gif = dir.join("a.gif");
+        std::fs::write(&gif, b"GIF89a\x20\x00\x10\x00rest").unwrap();
+        assert_eq!(image_size(&gif), Some((32, 16)));
+        // a JPEG: APP0, then SOF0 with height 300 and width 400
+        let jpg = dir.join("a.jpg");
+        let mut j = vec![0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0, 0];
+        j.extend([0xff, 0xc0, 0x00, 0x11, 8, 0x01, 0x2c, 0x01, 0x90, 3]);
+        j.extend([0u8; 12]);
+        std::fs::write(&jpg, &j).unwrap();
+        assert_eq!(image_size(&jpg), Some((400, 300)));
+        assert_eq!(facts(&dir.join("a.jpg")).unwrap()["width"], json!(400));
+        assert!(facts(&dir.join("x.txt")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

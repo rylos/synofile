@@ -117,5 +117,7 @@
  "al suo posto c'è un file con lo stesso nome": "op die plek staat een bestand met dezelfde naam",
  "gli elementi di un'operazione stanno tutti sul NAS o tutti su un server": "de items van één bewerking staan allemaal op de NAS of allemaal op één server",
  "troppi trasferimenti in attesa: lasciane finire qualcuno prima": "te veel overdrachten wachten: laat er eerst een paar klaar zijn",
- "un collegamento a una cartella non si segue: copia o sposta la cartella a cui porta": "een koppeling naar een map wordt niet gevolgd: kopieer of verplaats de map waarnaar ze leidt"
+ "un collegamento a una cartella non si segue: copia o sposta la cartella a cui porta": "een koppeling naar een map wordt niet gevolgd: kopieer of verplaats de map waarnaar ze leidt",
+ "espressione regolare non valida": "ongeldige reguliere expressie",
+ "non dentro un archivio": "niet in een archief"
 }

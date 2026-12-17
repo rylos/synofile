@@ -169,6 +169,15 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .tab .tab-close:hover { background: var(--surface-3); color: var(--text); }
 .tab .tab-close svg { width: 12px; height: 12px; display: block; }
 .tab.drop { outline: 2px dashed var(--accent); outline-offset: -3px; }
+.tab.pinned { min-width: 0; max-width: 46px; padding: 0 12px; flex: none; }
+.tab.pinned .tab-label, .tab.pinned .tab-text, .tab.pinned .tab-close { display: none; }
+.tab-switch { position: fixed; left: 50%; top: 18%; transform: translateX(-50%); z-index: 90; min-width: 340px; max-width: min(560px, 90vw); max-height: 60vh; overflow: auto; padding: 6px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: 0 18px 50px rgba(0,0,0,.45); }
+.tab-switch .ts-item { display: grid; grid-template-columns: 18px 1fr; column-gap: 9px; align-items: center; padding: 6px 10px; border-radius: 8px; cursor: pointer; }
+.tab-switch .ts-item.on { background: var(--sel); }
+.tab-switch .ts-item .tab-icon { grid-row: span 2; font-family: "eza-icons"; font-size: 15px; color: var(--t-blue); }
+.tab-switch .ts-item .tab-icon svg { width: 15px; height: 15px; display: block; }
+.tab-switch .ts-item span:not(.tab-icon) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-switch .ts-item small { color: var(--faint); font: 11px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the buttons are centred on the tabs' titles, not on the bar */
 .tab-new { margin-bottom: 1px; }
 .tabbar-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; height: 100%; padding-top: 7px; }
@@ -287,6 +296,9 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .filter-box .mode svg { width: 15px; height: 15px; }
 .filter-box .mode:hover { color: var(--text); background: var(--surface-3); }
 .filter-box .mode.on { color: var(--accent); background: var(--accent-soft); }
+.filter-box.bad { border-color: var(--crit); }
+.filter-box.bad input { color: var(--crit); }
+.filter-box .calc { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); font: 12px var(--mono); }
 
 /* list */
 /* --strip: the empty room beside the rows, where a selection rectangle starts and the folder's menu opens */
@@ -326,6 +338,12 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .row.cut { opacity: .5; }
 .row.drop { background: var(--accent-soft); outline: 2px dashed var(--accent); outline-offset: -2px; }
 .row.hidden-file .nm { opacity: .62; }
+.group-head { position: absolute; left: var(--strip); right: var(--strip); display: flex; align-items: center; gap: 7px; padding: 0 13px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; cursor: pointer; user-select: none; }
+.group-head:hover { color: var(--text); }
+.group-head svg { width: 12px; height: 12px; stroke-width: 2.2; transform: rotate(90deg); transition: transform .12s; }
+.group-head.closed svg { transform: none; }
+.group-head b { font-weight: 600; color: var(--text); }
+.group-head span { color: var(--faint); font-variant-numeric: tabular-nums; }
 .cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .cell.r { text-align: right; font-variant-numeric: tabular-nums; }
 .cell.mono { font-family: var(--mono); font-size: .93em; }
@@ -518,10 +536,22 @@ dialog.dlg.wide { max-width: min(94vw, 760px); }
 .rename-dlg .ren-tokens { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 6px; }
 .chip-btn { border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); border-radius: 6px; padding: 2px 7px; font: 11.5px var(--mono); cursor: pointer; }
 .chip-btn:hover { color: var(--text); border-color: var(--accent); }
-.rename-dlg .ren-row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.rename-dlg .ren-row, .adv-dlg .ren-row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
 .field.inline { flex-direction: row; align-items: center; gap: 6px; margin: 4px 0; }
 .field.inline select, .field.inline input[type="number"] { padding: 3px 6px; }
 .field.inline input[type="number"] { width: 58px; }
+.rename-dlg .ren-spaces { color: var(--warn, var(--faint)); font-size: 11px; }
+.rename-dlg .ren-spaces:empty { display: none; }
+.rename-dlg .ren-presets { margin-bottom: 4px; }
+.rename-dlg .ren-presets select, .adv-dlg .a-saved { max-width: 320px; }
+.adv-dlg .adv-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
+.adv-dlg .adv-grid .field { margin: 6px 0; }
+.adv-dlg .adv-wide { grid-column: 1 / -1; }
+.adv-dlg .adv-pair { display: grid; grid-template-columns: 1fr 80px; column-gap: 8px; }
+.adv-dlg .adv-where { font-family: var(--mono); margin-bottom: 4px; }
+.adv-dlg input[type="date"] { color-scheme: dark; }
+[data-theme="light"] .adv-dlg input[type="date"] { color-scheme: light; }
+@media (max-width: 560px) { .adv-dlg .adv-grid { grid-template-columns: 1fr; } }
 .rename-dlg .ren-head, .rename-dlg .ren-item { display: grid; grid-template-columns: 1fr 18px 1fr; gap: 6px; align-items: baseline; }
 .rename-dlg .ren-head { margin-top: 10px; font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .05em; padding: 0 10px; }
 .rename-dlg .ren-list { max-height: 34vh; min-height: 80px; overflow: auto; margin: 4px 0 6px; padding: 4px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); font: 12px var(--mono); }
@@ -634,6 +664,8 @@ dialog.quick::backdrop { background: rgba(4, 5, 8, .82); backdrop-filter: blur(4
 .ql-head .t b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ql-head .t small { color: #98a2b3; }
 .ql-head .icon-btn { color: #c9ced8; }
+.ql-tracks select { background: rgba(255,255,255,.08); color: #e4e7ec; border: 1px solid rgba(255,255,255,.16); border-radius: 7px; padding: 4px 8px; font-size: 12.5px; max-width: 220px; }
+.ql-tracks select option { color: initial; }
 .ql-body { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 0 60px 24px; position: relative; }
 .ql-body img, .ql-body video { max-width: 100%; max-height: 100%; border-radius: 6px; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
 .ql-body audio { width: min(560px, 90%); }

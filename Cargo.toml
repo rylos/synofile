@@ -1,6 +1,6 @@
 [package]
 name = "synofile"
-version = "0.9.22"
+version = "0.9.23"
 edition = "2024"
 license = "MIT"
 description = "Synology DSM package: a fast, dark file manager for the shared folders, with a detailed transfer dialog"
@@ -28,6 +28,8 @@ sha2 = { version = "0.10", default-features = false }
 sha1 = { version = "0.10", default-features = false }
 md5 = { package = "md-5", version = "0.10", default-features = false }
 nom-exif = "3"
+# the advanced search: names by regular expression, text inside files
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 
 [profile.release]
 lto = true

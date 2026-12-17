@@ -466,6 +466,31 @@ fn as_user(req: &Request, out: &mut impl Write, user: &User, shares: &[Share], c
             }
             reply(out, &crate::media::describe(&real))
         }
+        "facts" => {
+            // the pixels and lengths of a folder's pictures, films and songs, as they come
+            let dir = path_param("path")?;
+            if archive::locate(&dir).is_some() {
+                return Err(ApiError::bad_request(t!("non dentro un archivio", "not inside an archive")));
+            }
+            let mut names: Vec<String> = std::fs::read_dir(&dir)?
+                .flatten()
+                .filter(|i| i.file_type().is_ok_and(|t| t.is_file()))
+                .filter_map(|i| i.file_name().into_string().ok())
+                .filter(|n| !crate::fsops::is_system_name(n))
+                .collect();
+            names.sort();
+            crate::cgi::head(out, 200, &[("Content-Type", "application/x-ndjson"), ("X-Accel-Buffering", "no")])?;
+            for name in names {
+                if let Some(f) = crate::media::facts(&dir.join(&name)) {
+                    let mut f = f;
+                    f["name"] = json!(name);
+                    if writeln!(out, "{f}").and_then(|_| out.flush()).is_err() {
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        }
         "checksum" => {
             let real = path_param("path")?;
             // the archive itself is a file like any other; what is inside it is not
@@ -553,12 +578,39 @@ fn as_user(req: &Request, out: &mut impl Write, user: &User, shares: &[Share], c
             if archive::locate(&root).is_some() {
                 return Err(ApiError::bad_request(t!("la ricerca nelle sottocartelle non funziona dentro un archivio", "subfolder search does not work inside an archive")));
             }
-            let pattern = fsops::Pattern::new(req.require("q")?);
+            let q = req.param("q").unwrap_or("");
+            let advanced = req.param("adv") == Some("1");
+            let pattern = match req.param("mode") {
+                Some("regex") if !q.trim().is_empty() => fsops::Pattern::regex(q)?,
+                _ if advanced && q.trim().is_empty() => fsops::Pattern::all(),
+                Some("glob") if !q.contains(['*', '?']) => fsops::Pattern::new(&format!("*{}*", q.trim())),
+                _ => fsops::Pattern::new(req.require("q")?),
+            };
+            let num = |k: &str| req.param(k).and_then(|v| v.parse::<i64>().ok());
+            let more = if advanced {
+                fsops::Criteria {
+                    text: req.param("text").and_then(fsops::Criteria::text),
+                    text_max: num("tmax").map_or(16 << 20, |m| (m.clamp(1, 1024) as u64) << 20),
+                    min: num("min").map(|v| v.max(0) as u64),
+                    max: num("max").map(|v| v.max(0) as u64),
+                    after: num("after"),
+                    before: num("before"),
+                    kind: match req.param("kind") {
+                        Some("f") => Some('f'),
+                        Some("d") => Some('d'),
+                        _ => None,
+                    },
+                    exts: req.param("ext").map(|e| e.split([',', ' ', ';']).map(|x| x.trim().trim_start_matches("*.").trim_start_matches('.').to_lowercase()).filter(|x| !x.is_empty()).collect()).unwrap_or_default(),
+                    skip: req.param("skip").map(|e| e.split([',', ';']).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default(),
+                }
+            } else {
+                fsops::Criteria::default()
+            };
             let files_only = req.param("files") == Some("1");
             // the flat view lists a whole tree: more rows than a search
             let limit = req.param("limit").and_then(|l| l.parse().ok()).unwrap_or(2000).min(if files_only { 50000 } else { 10000 });
             let budget = req.param("budget").and_then(|b| b.parse().ok()).unwrap_or(15u64).clamp(1, 60);
-            reply(out, &fsops::search(&root, &pattern, limit, Duration::from_secs(budget), files_only))
+            reply(out, &fsops::search(&root, &pattern, limit, Duration::from_secs(budget), files_only, &more))
         }
         "download" => {
             if let Some(list) = req.param("paths") {

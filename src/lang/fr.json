@@ -117,5 +117,7 @@
  "al suo posto c'è un file con lo stesso nome": "un fichier du même nom est à sa place",
  "gli elementi di un'operazione stanno tutti sul NAS o tutti su un server": "les éléments d'une opération sont tous sur le NAS ou tous sur un même serveur",
  "troppi trasferimenti in attesa: lasciane finire qualcuno prima": "trop de transferts en attente : laissez-en d'abord quelques-uns se terminer",
- "un collegamento a una cartella non si segue: copia o sposta la cartella a cui porta": "un lien vers un dossier n'est pas suivi : copiez ou déplacez le dossier vers lequel il mène"
+ "un collegamento a una cartella non si segue: copia o sposta la cartella a cui porta": "un lien vers un dossier n'est pas suivi : copiez ou déplacez le dossier vers lequel il mène",
+ "espressione regolare non valida": "expression régulière non valide",
+ "non dentro un archivio": "pas dans une archive"
 }

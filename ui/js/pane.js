@@ -4,7 +4,7 @@
 import { api } from "./api.js";
 import { prefs, save } from "./prefs.js";
 import { t, count, LOCALE } from "./i18n.js";
-import { esc, size, sizeParts, ezaDate, relative, dateTime, duration, modeString, collator, joinPath, parentOf, baseName, int, isDirLike } from "./format.js";
+import { esc, size, sizeParts, ezaDate, relative, dateTime, duration, shortDuration, modeString, collator, joinPath, parentOf, baseName, int, isDirLike } from "./format.js";
 import { svg, iconHTML, glyph, colorClass, kindLabel, previewKind, shareGlyph, isDsmFolder } from "./icons.js";
 import { pickIcon } from "./iconpick.js";
 import { h, $, errorToast, toast, copyText, dialog, openMenu } from "./ui.js";
@@ -12,6 +12,7 @@ import { fuzzy, highlight } from "./fuzzy.js";
 import { isHeic, HEIC_LIMIT, fillHeic } from "./heic.js";
 import { rememberArchive } from "./archive.js";
 import { isRemote } from "./conns.js";
+import { matcher } from "./select.js";
 
 // `min`: as narrow as a column gets in a narrow pane; the owner and the type are cut with "…",
 // the others keep what they show
@@ -21,9 +22,15 @@ const COLS = {
   size: { label: "Dimensione", px: 84, min: 60, cls: "r sz" },
   mtime: { label: "Modificato", px: 128, min: 100, cls: "mono dt" },
   kind: { label: "Tipo", px: 130, min: 48, cls: "" },
+  btime: { label: "Creato", px: 128, min: 100, cls: "mono dt" },
+  atime: { label: "Ultimo accesso", px: 128, min: 100, cls: "mono dt" },
+  res: { label: "Risoluzione", px: 100, min: 76, cls: "r mono rs" },
+  dur: { label: "Durata", px: 72, min: 56, cls: "r mono rs" },
 };
 // when even those widths leave the name too little room, the columns go, in this order
-const DROP = ["kind", "mode", "owner", "mtime", "size"];
+const DROP = ["dur", "res", "atime", "btime", "kind", "mode", "owner", "mtime", "size"];
+// the columns that ask the NAS about pictures, films and songs
+const FACT_COLS = "res dur".split(" ");
 
 // the room a column's title takes with the sort arrow, in the language of the page
 const titleWidths = new Map();
@@ -38,6 +45,127 @@ function titleWidth(label) {
 }
 
 const isHidden = (e) => e.name.startsWith(".");
+
+/**
+ * The filter's own forms: "/expr/" a regular expression (bad: it does not compile), a
+ * pattern with * or ? (*.mkv), "=1+2" a sum to work out (it filters nothing). null: fuzzy.
+ */
+export function filterForm(q) {
+  if (q.startsWith("=")) return { calc: calc(q.slice(1)) };
+  if (q.length > 2 && q.startsWith("/") && q.endsWith("/")) {
+    try {
+      const re = new RegExp(q.slice(1, -1), "i");
+      return { match: (name) => {
+        const m = re.exec(name);
+        return m ? { score: 0, positions: Array.from({ length: m[0].length }, (_, k) => m.index + k) } : null;
+      } };
+    } catch {
+      return { bad: true };
+    }
+  }
+  if (/[*?]/.test(q)) {
+    const test = matcher(q, false);
+    return { match: (name) => (test(name) ? { score: 0, positions: [] } : null) };
+  }
+  return null;
+}
+
+/** A sum written in the filter: + − × ÷ % ^ and brackets, a comma or a dot for decimals; null if it is not one. */
+export function calc(src) {
+  const s = src.replace(/\s+/g, "").replace(/,/g, ".").replace(/[x×]/g, "*").replace(/÷/g, "/").replace(/−/g, "-");
+  if (!s) return null;
+  let i = 0;
+  const num = () => {
+    const m = /^\d*\.?\d+(e[+-]?\d+)?/i.exec(s.slice(i));
+    if (!m) throw 0;
+    i += m[0].length;
+    return parseFloat(m[0]);
+  };
+  const atom = () => {
+    if (s[i] === "-") return i++, -atom();
+    if (s[i] === "+") return i++, atom();
+    if (s[i] === "(") {
+      i++;
+      const v = sum();
+      if (s[i++] !== ")") throw 0;
+      return v;
+    }
+    return num();
+  };
+  const power = () => {
+    const b = atom();
+    if (s[i] === "^") return i++, b ** power();
+    return b;
+  };
+  const product = () => {
+    let v = power();
+    while ("*/%".includes(s[i]) && s[i]) {
+      const op = s[i++];
+      const r = power();
+      v = op === "*" ? v * r : op === "/" ? v / r : v % r;
+    }
+    return v;
+  };
+  const sum = () => {
+    let v = product();
+    while ((s[i] === "+" || s[i] === "-")) v = s[i++] === "+" ? v + product() : v - product();
+    return v;
+  };
+  try {
+    const v = sum();
+    return i === s.length && isFinite(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+// "Group by" in the details view: each item's group, as {key, label}; the keys sort the groups
+const DAY = 86400;
+const SIZE_GROUPS = [
+  { max: 0, label: "Vuoti" },
+  { max: 16 << 10, label: "Minuscoli (fino a 16 KB)" },
+  { max: 1 << 20, label: "Piccoli (fino a 1 MB)" },
+  { max: 128 << 20, label: "Medi (fino a 128 MB)" },
+  { max: 1 << 30, label: "Grandi (fino a 1 GB)" },
+  { max: 4 * 2 ** 30, label: "Enormi (fino a 4 GB)" },
+  { max: Infinity, label: "Giganteschi (oltre 4 GB)" },
+];
+export const GROUPS = [
+  { key: "kind", label: "Tipo" },
+  { key: "date", label: "Data" },
+  { key: "size", label: "Dimensione" },
+  { key: "initial", label: "Iniziale" },
+];
+function groupOf(by, e) {
+  if (by !== "initial" && by !== "date" && isDirLike(e)) return { key: "0", label: t("Cartelle") };
+  if (by === "kind") return { key: "1" + kindLabel(e), label: kindLabel(e) };
+  if (by === "size") {
+    const i = SIZE_GROUPS.findIndex((g) => e.size <= g.max);
+    return { key: "1" + i, label: t(SIZE_GROUPS[i].label) };
+  }
+  if (by === "date") {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const today = start.getTime() / 1000;
+    const week = today - ((start.getDay() + 6) % 7) * DAY;
+    const month = new Date(start.getFullYear(), start.getMonth(), 1).getTime() / 1000;
+    const year = new Date(start.getFullYear(), 0, 1).getTime() / 1000;
+    const m = e.mtime;
+    if (m >= today + DAY) return { key: "0", label: t("Nel futuro") };
+    if (m >= today) return { key: "1", label: t("Oggi") };
+    if (m >= today - DAY) return { key: "2", label: t("Ieri") };
+    if (m >= week) return { key: "3", label: t("Questa settimana") };
+    if (m >= month) return { key: "4", label: t("Questo mese") };
+    if (m >= year) return { key: "5", label: t("Quest'anno") };
+    const y = new Date(m * 1000).getFullYear();
+    return { key: "6" + (9999 - y), label: String(y) };
+  }
+  // the initial, without accents; digits together, the rest under #
+  const c = e.name.normalize("NFD").replace(/^[^\p{L}\p{N}]+/u, "").charAt(0).toUpperCase();
+  if (/\p{N}/u.test(c)) return { key: "0", label: "0–9" };
+  if (/\p{L}/u.test(c)) return { key: "1" + c, label: c };
+  return { key: "2", label: "#" };
+}
 const isToday = (sec) => sec > 0 && new Date(sec * 1000).toDateString() === new Date().toDateString();
 // pictures a grid draws from the original file, when the NAS has no thumbnail
 const GRID_IMAGE_MAX = 8 * 1024 * 1024;
@@ -70,6 +198,10 @@ function mediaFacts(m) {
     add(t(m.duration ? "Risoluzione" : "Dimensioni"), `${int(m.width)} × ${int(m.height)}${!m.duration && mp >= 1 ? ` <span style="color:var(--faint)">(${num(mp, 1)} MP)</span>` : ""}`);
   }
   if (m.duration) add(t("Durata"), esc(duration(m.duration * 1000)));
+  add(t("Titolo"), m.title && esc(m.title));
+  add(t("Artista"), m.artist && esc(m.artist));
+  add(t("Album"), m.album && esc(m.album));
+  add(t("Traccia"), m.track && esc(m.track));
   if (m.video) add(t("Video"), esc([m.video.codec, m.video.fps && `${num(m.video.fps, 2)} fps`, m.video.hdr].filter(Boolean).join(" · ")));
   if (m.audio) {
     const tracks = m.audioTracks > 1 ? t("{n} tracce", { n: m.audioTracks }) : "";
@@ -135,6 +267,13 @@ export class Pane {
     this.space = null;
     this.recycle = false;
     this.dirSizes = new Map();
+    // pixels and lengths of media files, path → {mtime, width, height, duration}
+    this.facts = new Map();
+    // "group by": the groups' heads in the list ({key, label, at, n, closed}) and the ones closed
+    this.heads = [];
+    this.closedGroups = new Set();
+    this.factsAsked = new Set();
+    this.factsAbort = null;
     this.typeahead = { text: "", at: 0 };
     this.loadSeq = 0; // each load() takes a number: only the latest one shows
     this.infoTimer = 0;
@@ -220,9 +359,17 @@ export class Pane {
         e.preventDefault();
         this.clearFilter();
         this.focus();
+      } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        // the items the filter or the search shows, selected
+        e.preventDefault();
+        this.focus();
+        this.selectAll();
       } else if (e.key === "Enter") {
         e.preventDefault();
-        if (this.searchMode) this.runSearch();
+        if (this.calcValue != null) {
+          copyText(String(this.calcValue));
+          toast(t("Copiato: {s}", { s: String(this.calcValue) }), { timeout: 1500 });
+        } else if (this.searchMode) this.runSearch();
         else this.focus();
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -277,6 +424,9 @@ export class Pane {
     this.tree.clear();
     this.kids.clear();
     this.kidsGen++;
+    this.factsAbort?.abort();
+    this.factsAbort = null;
+    this.factsAsked.clear();
     this.clearFilter(false);
     this.sel.clear();
     this.cursor = 0;
@@ -289,6 +439,7 @@ export class Pane {
     const want = select || (previous.startsWith(path + "/") ? path + "/" + previous.slice(path.length + 1).split("/")[0] : null);
     if (want) this.selectPath(want);
     this.app.paneChanged(this);
+    this.app.followLock(this, previous, path);
   }
 
   goBack() {
@@ -310,6 +461,7 @@ export class Pane {
 
   async reload() {
     this.kidsGen++;
+    this.factsAsked.clear();
     this.colCache.clear();
     this.colKey = null;
     const keep = new Set(this.sel);
@@ -379,10 +531,51 @@ export class Pane {
   }
 
   // ---------- sorting, filtering ----------
+  /** How the details view of this folder is grouped, or "" when it is not. */
+  groupBy() {
+    return this.view === "list" && !this.search && !this.flat ? prefs.groups?.[this.path] || "" : "";
+  }
+
+  setGroupBy(by) {
+    const groups = { ...prefs.groups };
+    if (by) groups[this.path] = by;
+    else delete groups[this.path];
+    save({ groups });
+  }
+
+  toggleGroup(key) {
+    const k = this.path + "\n" + key;
+    if (this.closedGroups.has(k)) this.closedGroups.delete(k);
+    else this.closedGroups.add(k);
+    const cur = this.visible[this.cursor]?.path;
+    this.refilter();
+    const i = this.visible.findIndex((e) => e.path === cur);
+    this.cursor = i >= 0 ? i : Math.min(this.cursor, Math.max(0, this.visible.length - 1));
+    this.render();
+  }
+
+  /** Where row i starts, with the groups' heads above it. */
+  rowTop(i) {
+    let k = 0;
+    while (k < this.heads.length && this.heads[k].at <= i) k++;
+    return (i + k) * this.rowHeight();
+  }
+
+  /** The item at height y of the list (a head counts as the item after it). */
+  rowAt(y) {
+    const r = Math.floor(y / this.rowHeight());
+    let k = 0;
+    while (k < this.heads.length && this.heads[k].at + k <= r) k++;
+    return Math.max(0, r - k);
+  }
+
   refilter() {
+    this.heads = [];
     const src = this.search ? this.search.results : this.entries;
     let list = prefs.showHidden ? src : src.filter((e) => !isHidden(e));
     const query = this.filter.trim();
+    const form = query && !this.searchMode ? filterForm(query) : null;
+    const match = form?.match || ((name) => fuzzy(query, name));
     const tree = this.treeOn() && this.tree.size > 0;
     this.depth = null;
     this.matches = new Map();
@@ -398,15 +591,15 @@ export class Pane {
         }
         if (positions.length) this.matches.set(e.path, { positions });
       }
-    } else if (query) {
-      // the filter: fuzzy, as you type, ranked by relevance
+    } else if (query && !(form?.calc !== undefined || form?.bad)) {
+      // the filter: fuzzy, as you type, ranked by relevance (or the filter's own forms)
       for (const e of list) {
-        const m = fuzzy(query, e.name);
+        const m = match(e.name);
         if (m) this.matches.set(e.path, m);
       }
       // with folders opened, a folder stays when something inside it matches
       if (!tree) list = list.filter((e) => this.matches.has(e.path));
-      if (!tree && this.sort.key === "name" && this.sort.dir === 1) {
+      if (!tree && !form && this.sort.key === "name" && this.sort.dir === 1) {
         // a click on a column header sorts the usual way instead
         this.visible = [...list].sort((a, b) => this.matches.get(b.path).score - this.matches.get(a.path).score || collator.compare(a.name, b.name));
         if (this.cursor >= this.visible.length) this.cursor = Math.max(0, this.visible.length - 1);
@@ -419,6 +612,10 @@ export class Pane {
       name: (a, b) => collator.compare(a.name, b.name),
       size: (a, b) => sizeOf(a) - sizeOf(b) || collator.compare(a.name, b.name),
       mtime: (a, b) => a.mtime - b.mtime || collator.compare(a.name, b.name),
+      btime: (a, b) => (a.btime || 0) - (b.btime || 0) || collator.compare(a.name, b.name),
+      atime: (a, b) => (a.atime || 0) - (b.atime || 0) || collator.compare(a.name, b.name),
+      res: (a, b) => this.pixels(a) - this.pixels(b) || collator.compare(a.name, b.name),
+      dur: (a, b) => (this.fact(a)?.duration || 0) - (this.fact(b)?.duration || 0) || collator.compare(a.name, b.name),
       kind: (a, b) => collator.compare(kindLabel(a), kindLabel(b)) || collator.compare(a.name, b.name),
       mode: (a, b) => a.mode - b.mode || collator.compare(a.name, b.name),
       owner: (a, b) => collator.compare(a.owner || "", b.owner || "") || collator.compare(a.group || "", b.group || "") || collator.compare(a.name, b.name),
@@ -436,9 +633,16 @@ export class Pane {
       return cmp(a, b) * dir;
     });
     list = sorted(list);
+    const by = this.groupBy();
+    if (by) {
+      // the groups in their order, the sort as it is inside each
+      const g = new Map(list.map((e) => [e, groupOf(by, e)]));
+      list = list.sort((a, b) => collator.compare(g.get(a).key, g.get(b).key));
+    }
+    let depthOf = null;
     if (tree) {
       // each opened folder's items right under it, one level further in
-      const fuzzyFilter = query && !this.searchMode;
+      const fuzzyFilter = query && !this.searchMode && !(form?.calc !== undefined || form?.bad);
       const depth = new Map();
       const out = [];
       const walk = (items, d) => {
@@ -450,7 +654,7 @@ export class Pane {
           if (Array.isArray(kids)) {
             const shown = prefs.showHidden ? kids : kids.filter((k) => !isHidden(k));
             if (fuzzyFilter) for (const k of shown) {
-              const m = fuzzy(query, k.name);
+              const m = match(k.name);
               if (m) this.matches.set(k.path, m);
             }
             walk(sorted(shown), d + 1);
@@ -464,6 +668,25 @@ export class Pane {
       walk(list, 0);
       list = out;
       this.depth = depth;
+      depthOf = depth;
+    }
+    if (by) {
+      // a head before each group (what is inside an opened folder stays in its folder's);
+      // a closed group keeps its head, its items are left out
+      const out = [];
+      let head = null;
+      for (const e of list) {
+        if (!depthOf?.get(e.path)) {
+          const g = groupOf(by, e);
+          if (g.key !== head?.key) {
+            head = { ...g, at: out.length, n: 0, closed: this.closedGroups.has(this.path + "\n" + g.key) };
+            this.heads.push(head);
+          }
+          head.n++;
+        }
+        if (!head.closed) out.push(e);
+      }
+      list = out;
     }
     this.visible = list;
     if (this.cursor >= list.length) this.cursor = Math.max(0, list.length - 1);
@@ -496,7 +719,25 @@ export class Pane {
     this.ensureVisible();
   }
 
+  /** The filter box says what its text is: a regular expression that does not work, a sum's result. */
+  filterState() {
+    const q = this.filterInput.value.trim();
+    const form = q && !this.searchMode ? filterForm(q) : null;
+    const box = $(".filter-box", this.el);
+    box.classList.toggle("bad", !!form?.bad);
+    let out = $(".calc", box);
+    const shown = form && "calc" in form;
+    if (shown && !out) {
+      out = h(`<span class="calc" title="${t("Invio copia il risultato")}"></span>`);
+      this.filterInput.after(out);
+    }
+    if (shown) out.textContent = form.calc === null ? "= …" : "= " + form.calc.toLocaleString(LOCALE, { maximumFractionDigits: 10 });
+    else out?.remove();
+    this.calcValue = shown ? form.calc : null;
+  }
+
   onFilterInput() {
+    this.filterState();
     this.filter = this.filterInput.value;
     if (this.searchMode) {
       clearTimeout(this.searchTimer);
@@ -693,16 +934,27 @@ export class Pane {
     mode.setAttribute("aria-pressed", String(on));
     this.filterInput.placeholder = on ? t("Cerca in {p}", { p: baseName(this.path) || t("tutte le cartelle") }) : t("Filtra");
     if (!on) {
+      this.advanced = null;
       this.search?.controller?.abort();
       this.search = null;
     }
     this.onFilterInput();
   }
 
+  /** The advanced search: its dialog's values `o`, the route's parameters `extra`. */
+  advancedSearch(o, extra) {
+    this.filterInput.value = o.name;
+    this.filter = o.name;
+    if (!this.searchMode) this.setSearchMode(true);
+    clearTimeout(this.searchTimer);
+    this.advanced = { o, extra };
+    this.runSearch();
+  }
+
   async runSearch() {
     const q = this.filter.trim();
     this.search?.controller?.abort();
-    if (!q || this.path === "/") {
+    if ((!q && !this.advanced) || this.path === "/") {
       this.search = null;
       this.refilter();
       this.render();
@@ -713,7 +965,7 @@ export class Pane {
     this.loading = true;
     this.render();
     try {
-      const r = await api.search(this.path, q, controller.signal);
+      const r = await api.search(this.path, q, controller.signal, this.advanced ? { ...this.advanced.extra, q } : {});
       if (this.search?.controller !== controller) return;
       this.search.results = r.hits.map((hit) => {
         const dir = hit.dir ? joinPath(this.path, hit.dir) : this.path;
@@ -738,6 +990,7 @@ export class Pane {
     // the flat view: the filter goes first, the view at the next Escape
     if (this.flat && this.filter && render) {
       this.filterInput.value = "";
+      this.filterState();
       this.filter = "";
       this.refilter();
       this.render();
@@ -745,7 +998,9 @@ export class Pane {
     }
     if (this.flat && render) return this.setFlat(false);
     this.filterInput.value = "";
+    this.filterState();
     this.filter = "";
+    this.advanced = null;
     this.search?.controller?.abort();
     this.search = null;
     if (this.searchMode) {
@@ -837,7 +1092,7 @@ export class Pane {
       hgt = this.tileH;
     } else {
       hgt = this.rowHeight();
-      top = i * hgt;
+      top = this.rowTop(i);
     }
     const s = this.scroller;
     if (top < s.scrollTop) s.scrollTop = top;
@@ -1062,7 +1317,7 @@ export class Pane {
     this.headEl.querySelectorAll("div").forEach((d) => (d.onclick = () => this.setSort(d.dataset.k)));
     this.headEl.oncontextmenu = (e) => {
       e.preventDefault();
-      this.app.columnsMenu(e.clientX, e.clientY);
+      this.app.columnsMenu(e.clientX, e.clientY, this);
     };
   }
 
@@ -1094,12 +1349,13 @@ export class Pane {
     }
     const rh = this.rowHeight();
     this.rowsEl.className = "rows";
-    this.rowsEl.style.height = list.length * rh + "px";
-    const first = Math.max(0, Math.floor(s.scrollTop / rh) - 8);
-    const last = Math.min(list.length, Math.ceil((s.scrollTop + s.clientHeight) / rh) + 8);
+    const heads = this.heads;
+    this.rowsEl.style.height = (list.length + heads.length) * rh + "px";
+    const first = Math.max(0, this.rowAt(s.scrollTop) - 8);
+    const last = Math.min(list.length, this.rowAt(s.scrollTop + s.clientHeight) + 9);
     // the same rows as last time: only selection, cursor and cut change, so the
     // nodes stay (rebuilding them under the mouse breaks double clicks)
-    const key = `l:${first}:${last}:${list.length}:${this.template}:${rh}`;
+    const key = `l:${first}:${last}:${list.length}:${this.template}:${rh}:${heads.map((x) => x.at + (x.closed ? "c" : "")).join()}`;
     if (!full && key === this.paintKey && list === this.paintList) return this.refreshMarks();
     this.paintKey = key;
     this.paintList = list;
@@ -1111,12 +1367,18 @@ export class Pane {
     for (let i = first; i < last; i++) {
       const e = list[i];
       const cls = ["row", isHidden(e) ? "hidden-file" : "", this.sel.has(e.path) ? "sel" : "", i === this.cursor ? "cursor" : "", cut.has(e.path) ? "cut" : ""].join(" ");
-      html += `<div class="${cls}" data-i="${i}" draggable="true" style="top:${i * rh}px;grid-template-columns:${this.template}">`;
+      html += `<div class="${cls}" data-i="${i}" draggable="true" style="top:${this.rowTop(i)}px;grid-template-columns:${this.template}">`;
       if (lines) html += this.branchHTML(e, i, rh);
       for (const c of cols) html += this.cell(e, c);
       html += `</div>`;
     }
+    heads.forEach((x, k) => {
+      const top = (x.at + k) * rh;
+      if (top < s.scrollTop - 8 * rh || top > s.scrollTop + s.clientHeight + 8 * rh) return;
+      html += `<div class="group-head${x.closed ? " closed" : ""}" data-g="${esc(x.key)}" style="top:${top}px;height:${rh}px" role="button" aria-expanded="${!x.closed}">${svg("chev")}<b>${esc(x.label)}</b><span>${int(x.n)}</span></div>`;
+    });
     this.askKids(list, first, last);
+    if (cols.some((c) => FACT_COLS.includes(c.key))) this.askFacts(list, first, last);
     this.rowsEl.innerHTML = html;
   }
 
@@ -1143,12 +1405,72 @@ export class Pane {
         return `<div class="cell ${c.cls}${prefs.todayHighlight && isToday(e.mtime) ? " today" : ""}" title="${esc(dateTime(e.mtime))}">${esc(prefs.relativeDates ? relative(e.mtime, prefs.fullDates) : ezaDate(e.mtime, prefs.fullDates))}</div>`;
       case "kind":
         return `<div class="cell" style="color:var(--muted)">${esc(kindLabel(e))}</div>`;
+      case "btime":
+      case "atime": {
+        const sec = e[c.key];
+        if (!sec) return `<div class="cell"><span class="dash">-</span></div>`;
+        return `<div class="cell ${c.cls}" title="${esc(dateTime(sec))}">${esc(prefs.relativeDates ? relative(sec, prefs.fullDates) : ezaDate(sec, prefs.fullDates))}</div>`;
+      }
+      case "res": {
+        const f = this.fact(e);
+        return f?.width ? `<div class="cell ${c.cls}">${f.width}×${f.height}</div>` : `<div class="cell"></div>`;
+      }
+      case "dur": {
+        const f = this.fact(e);
+        return f?.duration ? `<div class="cell ${c.cls}">${shortDuration(f.duration * 1000)}</div>` : `<div class="cell"></div>`;
+      }
       case "owner":
         // user:group; where the column is narrow the group goes first, then the user is cut
         if (!e.owner) return `<div class="cell"><span class="dash">-</span></div>`;
         return `<div class="cell own" title="${esc(e.owner)}:${esc(e.group || "")}"><span class="u">${esc(e.owner)}</span>${e.group ? `<span class="g">:${esc(e.group)}</span>` : ""}</div>`;
     }
     return "";
+  }
+
+  /** What the NAS said about a media file's pixels and length, while it is the same file. */
+  fact(e) {
+    const f = this.facts.get(e.path);
+    return f && f.mtime === e.mtime && f.size === e.size ? f : null;
+  }
+
+  pixels(e) {
+    const f = this.fact(e);
+    return f?.width ? f.width * f.height : 0;
+  }
+
+  /**
+   * The pixels and lengths of the pictures, films and songs of the folders that rows
+   * first..last show (route facts, streamed: one line per file, drawn as they come).
+   */
+  askFacts(list, first, last) {
+    if (this.archive || isRemote(this.path) || this.search) return;
+    const dirs = new Set();
+    for (let i = first; i < last; i++) {
+      const e = list[i];
+      if (e.kind === "d" || !isMedia(e) || this.fact(e)) continue;
+      const dir = parentOf(e.path);
+      if (!this.factsAsked.has(dir)) dirs.add(dir);
+    }
+    if (!dirs.size) return;
+    this.factsAbort ||= new AbortController();
+    const signal = this.factsAbort.signal;
+    for (const dir of dirs) {
+      this.factsAsked.add(dir);
+      const byName = new Map();
+      for (const e of [...this.entries, ...[...this.tree.values()].filter(Array.isArray).flat()]) if (parentOf(e.path) === dir) byName.set(e.name, e);
+      let frame = 0;
+      api.facts(dir, (line) => {
+        const e = byName.get(line.name);
+        if (!e) return;
+        this.facts.set(e.path, { ...line, mtime: e.mtime, size: e.size });
+        // drawn once a frame, and sorted again when the order hangs on it
+        frame ||= requestAnimationFrame(() => {
+          frame = 0;
+          if (FACT_COLS.includes(this.sort.key)) this.refilter();
+          this.paint(true);
+        });
+      }, signal).catch(() => {});
+    }
   }
 
   /** Asks which folders among rows first..last show nothing, a moment after they appear. */
@@ -1333,7 +1655,7 @@ export class Pane {
     if (this.search?.flat) {
       html += `<span>${this.search.running ? t("lettura delle sottocartelle…") : t("vista piatta")}${this.search.partial ? " · " + t("risultati parziali") : ""}</span>`;
     } else if (this.search) {
-      html += `<span>${this.search.running ? t("ricerca in corso…") : t("{n} elementi esaminati", { n: int(this.search.scanned || 0) })}${this.search.partial ? " · " + t("risultati parziali") : ""}</span>`;
+      html += `<span>${this.advanced ? t("Ricerca avanzata") + " · " : ""}${this.search.running ? t("ricerca in corso…") : t("{n} elementi esaminati", { n: int(this.search.scanned || 0) })}${this.search.partial ? " · " + t("risultati parziali") : ""}</span>`;
     }
     html += `<span class="grow"></span>`;
     const cb = this.app.clipboard;
@@ -1685,6 +2007,8 @@ export class Pane {
   bindPointer() {
     const s = this.scroller;
     s.addEventListener("click", (ev) => {
+      const head = ev.target.closest(".group-head");
+      if (head) return this.toggleGroup(head.dataset.g);
       const i = this.indexAt(ev.target);
       if (i < 0) return;
       // the arrow opens or closes the folder, the selection stays as it is
@@ -1728,7 +2052,7 @@ export class Pane {
     s.addEventListener("mousedown", (ev) => ev.target.closest("input") || getSelection().removeAllRanges());
     // rubber band selection from the empty space
     s.addEventListener("mousedown", (ev) => {
-      if (ev.button !== 0 || this.indexAt(ev.target) >= 0 || ev.target.closest(".rename-input")) return;
+      if (ev.button !== 0 || this.indexAt(ev.target) >= 0 || ev.target.closest(".rename-input, .group-head")) return;
       if (ev.offsetX > s.clientWidth) return; // the scrollbar
       const box = s.getBoundingClientRect();
       const x0 = ev.clientX - box.left + s.scrollLeft;
@@ -1763,9 +2087,8 @@ export class Pane {
             }
           }
         } else {
-          const rh = this.rowHeight();
-          const a = Math.max(0, Math.floor(tp / rh));
-          const z = Math.min(this.visible.length - 1, Math.floor(b / rh));
+          const a = this.rowAt(tp);
+          const z = Math.min(this.visible.length - 1, this.rowAt(b));
           // within the strip beside the rows it touches none
           const strip = parseFloat(getComputedStyle(this.viewEl).getPropertyValue("--strip"));
           if (r > strip && l < s.clientWidth - strip) for (let i = a; i <= z; i++) hit.add(this.visible[i].path);

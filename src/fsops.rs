@@ -42,6 +42,11 @@ pub struct Entry {
     pub uid: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gid: Option<u32>,
+    /// when it was made (when the file system and the kernel tell) and last read
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub btime: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub atime: Option<i64>,
 }
 
 fn kind(meta: &Metadata) -> char {
@@ -60,7 +65,47 @@ fn kind(meta: &Metadata) -> char {
 pub fn entry(path: &Path, name: String, meta: &Metadata) -> Entry {
     let kind = kind(meta);
     let link_dir = kind == 'l' && fs::metadata(path).is_ok_and(|m| m.is_dir());
-    Entry { name, kind, size: if kind == 'd' { 0 } else { meta.len() }, mtime: meta.mtime(), mode: meta.mode() & 0o7777, link_dir, thumb: false, readonly: kind == 'd' && readonly_subvolume(path, meta), full: None, uid: Some(meta.uid()), gid: Some(meta.gid()) }
+    Entry { name, kind, size: if kind == 'd' { 0 } else { meta.len() }, mtime: meta.mtime(), mode: meta.mode() & 0o7777, link_dir, thumb: false, readonly: kind == 'd' && readonly_subvolume(path, meta), full: None, uid: Some(meta.uid()), gid: Some(meta.gid()), btime: birth(path, meta), atime: Some(meta.atime()) }
+}
+
+/// When an item was made: statx where the kernel has it, else DSM's own
+/// stat call (its kernel 4.4 has no statx, but DSM keeps the creation time).
+pub fn birth(path: &Path, meta: &Metadata) -> Option<i64> {
+    if let Ok(t) = meta.created() {
+        return t.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs() as i64);
+    }
+    syno_birth(path, meta.file_type().is_symlink())
+}
+
+/// SYNOStat (x86_64 syscall 819, as libsynocore's SLIBCFileCreateTimeGet
+/// calls it): a struct stat, then the creation time as a timespec.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn syno_birth(path: &Path, link: bool) -> Option<i64> {
+    const SYS_SYNOSTAT: libc::c_long = 819;
+    const STAT: libc::c_uint = 0x1;
+    const CREATE_TIME: libc::c_uint = 0x8;
+    const NO_FOLLOW: libc::c_uint = 1 << 28;
+    // only on DSM: elsewhere the number is no call at all, or not this one
+    static DSM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*DSM.get_or_init(|| Path::new("/etc.defaults/VERSION").exists()) {
+        return None;
+    }
+    let c = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut buf = [0u8; 0xd0];
+    let flags = STAT | CREATE_TIME | if link { NO_FOLLOW } else { 0 };
+    // SAFETY: a NUL-terminated path and a buffer as large as libsynocore's
+    let rc = unsafe { libc::syscall(SYS_SYNOSTAT, c.as_ptr(), flags, buf.as_mut_ptr()) };
+    if rc != 0 {
+        return None;
+    }
+    let sec = i64::from_ne_bytes(buf[0x90..0x98].try_into().ok()?);
+    // libsynocore's test: 0, -1 and 0xffffffff are no time
+    (sec != 0 && sec != -1 && sec != 0xffff_ffff).then_some(sec)
+}
+
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+fn syno_birth(_: &Path, _: bool) -> Option<i64> {
+    None
 }
 
 /// Whether a folder is the top of a read-only btrfs subvolume: a snapshot
@@ -455,19 +500,38 @@ impl SearchResult {
 pub struct Pattern {
     glob: Option<Vec<char>>,
     words: Vec<String>,
+    regex: Option<regex::Regex>,
+    all: bool,
 }
 
 impl Pattern {
+    /// Every name (an advanced search by size, date or text only).
+    pub fn all() -> Self {
+        Self { glob: None, words: Vec::new(), regex: None, all: true }
+    }
+
+    /// A regular expression on the name, case ignored.
+    pub fn regex(q: &str) -> Result<Self, ApiError> {
+        let re = regex::RegexBuilder::new(q).case_insensitive(true).size_limit(1 << 20).build().map_err(|_| ApiError::bad_request(t!("espressione regolare non valida", "invalid regular expression")))?;
+        Ok(Self { glob: None, words: Vec::new(), regex: Some(re), all: false })
+    }
+
     pub fn new(query: &str) -> Self {
         let q = query.trim().to_lowercase();
         if q.contains('*') || q.contains('?') {
-            Self { glob: Some(q.chars().collect()), words: Vec::new() }
+            Self { glob: Some(q.chars().collect()), words: Vec::new(), regex: None, all: false }
         } else {
-            Self { glob: None, words: q.split_whitespace().map(String::from).collect() }
+            Self { glob: None, words: q.split_whitespace().map(String::from).collect(), regex: None, all: false }
         }
     }
 
     pub fn matches(&self, name: &str) -> bool {
+        if self.all {
+            return true;
+        }
+        if let Some(re) = &self.regex {
+            return re.is_match(name);
+        }
         let name = name.to_lowercase();
         match &self.glob {
             Some(glob) => glob_match(glob, &name.chars().collect::<Vec<_>>()),
@@ -497,10 +561,102 @@ fn glob_match(p: &[char], s: &[char]) -> bool {
     p[pi..].iter().all(|&c| c == '*')
 }
 
+/// What an advanced search asks of an item besides its name.
+#[derive(Default)]
+pub struct Criteria {
+    /// text inside the file, case ignored; binary files are left out
+    pub text: Option<regex::bytes::Regex>,
+    /// files larger than this are not read for the text
+    pub text_max: u64,
+    pub min: Option<u64>,
+    pub max: Option<u64>,
+    /// modified from / before (seconds)
+    pub after: Option<i64>,
+    pub before: Option<i64>,
+    /// 'f' files only, 'd' folders only
+    pub kind: Option<char>,
+    /// extensions, lower case without the dot (files only)
+    pub exts: Vec<String>,
+    /// folder names not walked into
+    pub skip: Vec<String>,
+}
+
+impl Criteria {
+    pub fn text(needle: &str) -> Option<regex::bytes::Regex> {
+        let n = needle.trim();
+        if n.is_empty() {
+            return None;
+        }
+        regex::bytes::RegexBuilder::new(&regex::escape(n)).case_insensitive(true).build().ok()
+    }
+
+    fn skips(&self, name: &str) -> bool {
+        self.skip.iter().any(|s| s.eq_ignore_ascii_case(name))
+    }
+
+    /// Whether an item whose name matched is wanted (`deadline`: a long read stops there).
+    fn wants(&self, path: &Path, name: &str, meta: &Metadata, deadline: Instant) -> bool {
+        let dir = meta.is_dir();
+        if self.kind.is_some_and(|k| (k == 'd') != dir) {
+            return false;
+        }
+        if !self.exts.is_empty() {
+            let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase());
+            if dir || !ext.is_some_and(|e| self.exts.contains(&e)) {
+                return false;
+            }
+        }
+        let size = if dir { 0 } else { meta.len() };
+        if self.min.is_some_and(|m| dir || size < m) || self.max.is_some_and(|m| dir || size > m) {
+            return false;
+        }
+        if self.after.is_some_and(|a| meta.mtime() < a) || self.before.is_some_and(|b| meta.mtime() >= b) {
+            return false;
+        }
+        match &self.text {
+            Some(re) => meta.is_file() && size <= self.text_max && contains(path, re, deadline),
+            None => true,
+        }
+    }
+}
+
+/// Whether a text file holds what `re` looks for: read in pieces, each with the end of the
+/// one before (a word may lie across two); a NUL in the first 8 KB makes it binary.
+fn contains(path: &Path, re: &regex::bytes::Regex, deadline: Instant) -> bool {
+    use std::io::Read;
+    const PIECE: usize = 256 * 1024;
+    let Ok(mut f) = fs::File::open(path) else { return false };
+    let mut buf = vec![0u8; PIECE + 1024];
+    let mut kept = 0usize;
+    let mut first = true;
+    loop {
+        let Ok(n) = f.read(&mut buf[kept..]) else { return false };
+        if n == 0 {
+            return false;
+        }
+        let end = kept + n;
+        if first {
+            first = false;
+            if buf[..end.min(8192)].contains(&0) {
+                return false;
+            }
+        }
+        if re.is_match(&buf[..end]) {
+            return true;
+        }
+        if Instant::now() > deadline {
+            return false;
+        }
+        // the last kilobyte goes on with the next piece
+        kept = end.min(1024);
+        buf.copy_within(end - kept..end, 0);
+    }
+}
+
 /// Walks below `root` breadth first, so near results come first, and
 /// returns the matches with their directory relative to `root`.
 /// `files_only`: folders are walked but not listed (the flat view).
-pub fn search(root: &Path, pattern: &Pattern, limit: usize, budget: Duration, files_only: bool) -> SearchResult {
+pub fn search(root: &Path, pattern: &Pattern, limit: usize, budget: Duration, files_only: bool, more: &Criteria) -> SearchResult {
     let deadline = Instant::now() + budget;
     let mut hits = Vec::new();
     let mut scanned = 0u64;
@@ -517,11 +673,14 @@ pub fn search(root: &Path, pattern: &Pattern, limit: usize, budget: Duration, fi
             }
             scanned += 1;
             let Ok(kind) = item.file_type() else { continue };
-            if kind.is_dir() {
+            if kind.is_dir() && !more.skips(&name) {
                 queue.push_back(rel.join(&name));
             }
             if pattern.matches(&name) && !(files_only && kind.is_dir()) {
                 let Ok(meta) = fs::symlink_metadata(item.path()) else { continue };
+                if !more.wants(&item.path(), &name, &meta, deadline) {
+                    continue;
+                }
                 hits.push(Hit { dir: rel.to_string_lossy().into_owned(), entry: entry(&item.path(), name, &meta) });
             }
         }

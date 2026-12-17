@@ -19,7 +19,7 @@ export const DEFAULTS = {
   binarySizes: true,
   relativeDates: false,
   fullDates: false,
-  columns: { mode: true, owner: false, size: true, mtime: true, kind: false },
+  columns: { mode: true, owner: false, size: true, mtime: true, kind: false, btime: false, atime: false, res: false, dur: false },
   colWidths: {}, // column → the width given by dragging, in pixels
   singleClick: false,
   vimKeys: false,
@@ -38,6 +38,11 @@ export const DEFAULTS = {
   tabs: null,
   perFolder: false, // view and sort remembered for each folder
   folderViews: {}, // path → { view, sort }
+  folderPairs: {}, // navigation lock: folder → the one the other pane shows with it
+  savedSearches: [], // the advanced search's saved ones: {name, o}
+  renamePresets: [], // the batch rename's saved ways: {name, o}
+  layouts: [], // the tabs saved under a name: {name, tabs, current}
+  groups: {}, // path → how the details view groups it: kind, date, size, initial
   hiddenLast: false,
   todayHighlight: false,
   startIn: "last", // last, shares, folder

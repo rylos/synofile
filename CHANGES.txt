@@ -1,3 +1,14 @@
+v0.9.23
+- NEW — Video and song keys in Quick Look: Space or K pauses, M mutes, J / L go back or forward 10 s, Shift+← / → 5 s, F full screen (Esc closes the preview). Where the browser lists a film's audio tracks, a menu chooses one (# goes to the next).
+- NEW — Columns Created, Last access, Resolution and Duration (menu of the column titles, or Settings › List). On DSM the creation date is the one DSM keeps; resolution and duration are read from the pictures, films and songs on the NAS as they come into view.
+- NEW — Group by type, date, size or initial (⋯ menu or the menu of the column titles), in the details view, remembered for each folder; a click on a group's title closes or opens it.
+- NEW — Tabs: Ctrl+Tab goes through them in the order last used, listed while Ctrl is held (Ctrl+PageDown / PageUp follow the bar). A tab can be pinned (right click on it): it stays first, small, and Ctrl+W leaves it open. The open tabs can be saved as a layout and opened again together (right click on a tab or on the empty tab bar).
+- NEW — Batch rename: the photo's date, time, camera, width and height and the song's artist, album, title and track as pieces of the name ([exif_date], [artist]…); ten ready-made presets and your own saved ones. A field holding only spaces says so.
+- NEW — Advanced search (Ctrl+Alt+F, or the ⋯ menu): by name (words, wildcards or a regular expression), text inside the files, size, date, files or folders, extensions, folders to skip; searches can be saved.
+- NEW — Navigation lock (Ctrl+Shift+L, or the ⋯ menu, with two panes): the other pane follows into the folder of the same name, or up as many levels; a jump goes to the folder it was paired with.
+- NEW — The filter understands /regular expression/ (red when it is wrong), *.mkv, and =sums (Enter copies the result); Ctrl+Enter selects what it shows.
+- The info panel of a song shows its title, artist, album and track.
+
 v0.9.22
 - The Owner column and the info panel showed domain users (Active Directory, LDAP) as numbers: they now show their names and their groups' names.
 

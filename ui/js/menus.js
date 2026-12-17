@@ -14,6 +14,8 @@ import { selectByPattern, selectDifferences } from "./select.js";
 import { undo, undoLabel } from "./undo.js";
 import { findDuplicates } from "./dupes.js";
 import { syncFolders } from "./sync.js";
+import { GROUPS } from "./pane.js";
+import { advancedSearch } from "./advsearch.js";
 
 export const menuMethods = {
   contextMenu(pane, entry, x, y) {
@@ -160,6 +162,7 @@ export const menuMethods = {
       { label: t("Inverti selezione"), key: "Ctrl+Shift+I", action: () => pane.invertSelection() },
       { label: t("Seleziona per modello…"), icon: "filter", key: "+", action: () => selectByPattern(pane, "add") },
       { label: t("Deseleziona per modello…"), key: "−", action: () => selectByPattern(pane, "remove") },
+      this.isSplit() && { label: (this.current.lock ? "✓ " : "") + t("Blocca la navigazione dei pannelli"), icon: "lock", key: "Ctrl+Shift+L", action: () => this.toggleLock() },
       this.isSplit() && { label: t("Seleziona le differenze"), icon: "split", key: "Ctrl+Shift+D", action: () => selectDifferences(...this.current.panes) },
       { label: t("Sincronizza le cartelle…"), icon: "refresh", action: () => this.startSync() },
       this.clipboard && { label: t("Incolla"), icon: "paste", key: "Ctrl+V", action: () => this.paste(pane) },
@@ -171,9 +174,11 @@ export const menuMethods = {
         action: () => pane.setSort(k),
       })),
       { label: (prefs.foldersFirst ? "✓ " : "") + t("Cartelle prima"), action: () => save({ foldersFirst: !prefs.foldersFirst }) },
+      ...(pane.view === "list" && !pane.search && !pane.flat ? ["-", ...this.groupItems(pane)] : []),
       "-",
       { label: (prefs.sidebar ? "✓ " : "") + t("Barra laterale"), icon: "sidebar", key: "Ctrl+B", action: () => save({ sidebar: !prefs.sidebar }) },
       { label: t("Calcola dimensione delle cartelle"), icon: "drive", action: () => this.computeSizes(pane, pane.visible) },
+      pane.path !== "/" && !pane.archive && !isRemote(pane.path) && { label: t("Ricerca avanzata…"), icon: "search", key: "Ctrl+Alt+F", action: () => advancedSearch(this, pane) },
       pane.path !== "/" && !pane.archive && !isRemote(pane.path) && { label: t("Trova duplicati…"), icon: "copy", action: () => findDuplicates(this, pane.path) },
       pane.path !== "/" && !pane.archive && !isRemote(pane.path) && { label: t("Analisi spazio"), icon: "pie", action: () => this.analyseSpace(pane.path) },
       pane.path !== "/" && { label: fav ? t("Togli dai preferiti") : t("Aggiungi ai preferiti"), icon: "star", key: "Ctrl+D", action: () => this.toggleFavorite(pane.path) },
@@ -184,7 +189,17 @@ export const menuMethods = {
     ]);
   },
 
-  columnsMenu(x, y) {
+  /** "Group by" of the details view, for a menu. */
+  groupItems(pane) {
+    const by = pane.groupBy();
+    return [
+      { title: t("Raggruppa per") },
+      { label: (!by ? "✓ " : "") + t("Nessun gruppo"), action: () => pane.setGroupBy("") },
+      ...GROUPS.map((g) => ({ label: (by === g.key ? "✓ " : "") + t(g.label), action: () => pane.setGroupBy(g.key) })),
+    ];
+  },
+
+  columnsMenu(x, y, pane) {
     const c = prefs.columns;
     const toggle = (k) => save({ columns: { ...c, [k]: !c[k] } });
     openMenu(x, y, [
@@ -194,6 +209,11 @@ export const menuMethods = {
       { label: (c.size ? "✓ " : "") + t("Dimensione"), action: () => toggle("size") },
       { label: (c.mtime ? "✓ " : "") + t("Modificato"), action: () => toggle("mtime") },
       { label: (c.kind ? "✓ " : "") + t("Tipo"), action: () => toggle("kind") },
+      { label: (c.btime ? "✓ " : "") + t("Creato"), action: () => toggle("btime") },
+      { label: (c.atime ? "✓ " : "") + t("Ultimo accesso"), action: () => toggle("atime") },
+      { label: (c.res ? "✓ " : "") + t("Risoluzione"), action: () => toggle("res") },
+      { label: (c.dur ? "✓ " : "") + t("Durata"), action: () => toggle("dur") },
+      ...(pane && !pane.search && !pane.flat ? ["-", ...this.groupItems(pane)] : []),
     ]);
   },
 };

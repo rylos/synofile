@@ -6,12 +6,32 @@ import { api } from "./api.js";
 import { t, tn, count } from "./i18n.js";
 import { esc, int, baseName, parentOf, joinPath, isDirLike } from "./format.js";
 import { svg } from "./icons.js";
-import { dialog, toast, errorToast } from "./ui.js";
+import { dialog, toast, errorToast, promptBox, confirmBox } from "./ui.js";
+import { prefs, save } from "./prefs.js";
 import { isRemote } from "./conns.js";
 import { moveFolderIcons } from "./iconpick.js";
 import { recordRename } from "./undo.js";
 
-let last = { name: "[N]", ext: "[E]", find: "", repl: "", regex: false, matchCase: false, kase: "keep", start: 1, step: 1, digits: 2 };
+const BLANK = { name: "[N]", ext: "[E]", find: "", repl: "", regex: false, matchCase: false, kase: "keep", start: 1, step: 1, digits: 2 };
+let last = { ...BLANK };
+
+// ready-made ways of renaming, offered before the ones the user saved
+const PRESETS = [
+  { label: "Foto: data e ora dello scatto", o: { name: "[exif_date] [exif_time]" } },
+  { label: "Foto: cartella e numero", o: { name: "[P] [C]", digits: 3 } },
+  { label: "Musica: traccia - artista - titolo", o: { name: "[track] - [artist] - [title]" } },
+  { label: "Data davanti al nome", o: { name: "[D] [N]" } },
+  { label: "Numero davanti al nome", o: { name: "[C] [N]" } },
+  { label: "Spazi in trattini bassi", o: { find: " ", repl: "_" } },
+  { label: "Trattini bassi in spazi", o: { find: "_", repl: " " } },
+  { label: "Togli le parentesi e quello che contengono", o: { find: "\\s*(\\([^)]*\\)|\\[[^\\]]*\\])", repl: "", regex: true } },
+  { label: "Tutto minuscolo", o: { kase: "lower" } },
+  { label: "Iniziali Maiuscole", o: { kase: "title" } },
+];
+
+// what the file itself says (route media), for [exif_date], [camera], [artist]…: path → facts
+const facts = new Map();
+const MEDIA_TOKENS = /\[(exif_date|exif_time|camera|width|height|artist|album|title|track)\]/i;
 
 const pad = (n, d) => String(n).padStart(d, "0");
 
@@ -32,10 +52,31 @@ function splitName(e) {
   return [e.name.slice(0, i), e.name.slice(i + 1)];
 }
 
-/** Fills a mask: [N] name, [E] extension, [C] counter, [D] date, [T] time, [P] folder; [N2-5] characters 2 to 5. */
+/** What a media token gives for an item: "" when the file does not say. */
+function mediaToken(k, e) {
+  const m = facts.get(e.path) || {};
+  // "2024:05:01 10:22:33" in the EXIF, "2024-05-01 10:22:33" here
+  const [day, time] = (m.taken || "").split(" ");
+  const clean = (v) => String(v ?? "").replace(/[/\\:*?"<>|]/g, "-").trim();
+  switch (k) {
+    case "exif_date": return day || "";
+    case "exif_time": return (time || "").replaceAll(":", ".");
+    case "camera": return clean(m.camera);
+    case "width": return m.width ? String(m.width) : "";
+    case "height": return m.height ? String(m.height) : "";
+    case "track": return m.track ? pad(parseInt(m.track, 10) || 0, 2) : "";
+    default: return clean(m[k]);
+  }
+}
+
+/**
+ * Fills a mask: [N] name, [E] extension, [C] counter, [D] date, [T] time, [P] folder; [N2-5] characters 2 to 5;
+ * from the file itself [exif_date] [exif_time] [camera] [width] [height] [artist] [album] [title] [track].
+ */
 function fill(mask, e, i, o) {
   const [stem, ext] = splitName(e);
   const d = new Date(e.mtime * 1000);
+  mask = mask.replace(new RegExp(MEDIA_TOKENS.source, "gi"), (all, k) => mediaToken(k.toLowerCase(), e));
   return mask.replace(/\[(N|E|C|D|T|P)(\d+)?(?:-(\d+))?\]/gi, (all, k, a, b) => {
     k = k.toUpperCase();
     let v;
@@ -119,15 +160,22 @@ export async function renameMany(pairs, { shallowFirst = false } = {}) {
 }
 
 export function batchRename(app, pane, list) {
+  facts.clear();
   const dlg = dialog(`
     <form method="dialog">
       <div class="dlg-head"><div class="dlg-icon">${svg("rename")}</div><h2>${esc(t("Rinomina {n}", { n: count(list.length, "elemento", "elementi", int) }))}</h2></div>
       <div class="dlg-body ren">
+        <div class="ren-row ren-presets">
+          <label class="field inline"><span>${t("Preimpostazioni")}</span><select class="input r-preset"></select></label>
+          <button type="button" class="btn small r-save">${t("Salva…")}</button>
+          <button type="button" class="btn small r-del" hidden>${t("Elimina")}</button>
+        </div>
         <div class="ren-grid">
           <label class="field"><span>${t("Nome")}</span><input type="text" class="r-name" spellcheck="false" autocomplete="off"></label>
           <label class="field"><span>${t("Estensione")}</span><input type="text" class="r-ext" spellcheck="false" autocomplete="off"></label>
         </div>
         <div class="ren-tokens">${[["[N]", t("nome")], ["[N1-3]", t("caratteri 1–3 del nome")], ["[E]", t("estensione")], ["[C]", t("contatore")], ["[D]", t("data")], ["[T]", t("ora")], ["[P]", t("cartella")]].map(([k, l]) => `<button type="button" class="chip-btn" data-k="${k}" title="${esc(l)}">${k}</button>`).join("")}</div>
+        <div class="ren-tokens">${[["[exif_date]", t("data dello scatto")], ["[exif_time]", t("ora dello scatto")], ["[camera]", t("fotocamera")], ["[width]", t("larghezza")], ["[height]", t("altezza")], ["[artist]", t("artista")], ["[album]", t("album")], ["[title]", t("titolo")], ["[track]", t("numero della traccia")]].map(([k, l]) => `<button type="button" class="chip-btn" data-k="${k}" title="${esc(l)}">${k}</button>`).join("")}</div>
         <div class="ren-grid">
           <label class="field"><span>${t("Cerca")}</span><input type="text" class="r-find" spellcheck="false" autocomplete="off"></label>
           <label class="field"><span>${t("Sostituisci con")}</span><input type="text" class="r-repl" spellcheck="false" autocomplete="off"></label>
@@ -158,6 +206,7 @@ export function batchRename(app, pane, list) {
     for (const [k, el] of Object.entries(fields)) {
       if (el.type === "checkbox") el.checked = !!o[k];
       else el.value = o[k];
+      if (el.nextElementSibling?.classList.contains("ren-spaces")) spaces(el);
     }
   };
   const read = () => {
@@ -166,6 +215,51 @@ export function batchRename(app, pane, list) {
     o.step = o.step || 1;
     o.digits = Math.min(9, Math.max(1, o.digits || 1));
     return o;
+  };
+  // a field of spaces alone looks empty: it says what it holds
+  for (const el of [fields.name, fields.ext, fields.find, fields.repl]) {
+    const note = document.createElement("small");
+    note.className = "ren-spaces";
+    el.after(note);
+    el.addEventListener("input", () => spaces(el));
+  }
+  const spaces = (el) => {
+    const n = /^ +$/.test(el.value) ? el.value.length : 0;
+    el.nextElementSibling.textContent = n ? tn(n, "uno spazio", "{n} spazi", { n }) : "";
+  };
+  const presetSel = q(".r-preset");
+  const fillPresets = (pick = "") => {
+    const own = prefs.renamePresets || [];
+    presetSel.innerHTML = `<option value="">${esc(t("—"))}</option>`
+      + `<optgroup label="${esc(t("Predefinite"))}">${PRESETS.map((p, i) => `<option value="p${i}">${esc(t(p.label))}</option>`).join("")}</optgroup>`
+      + (own.length ? `<optgroup label="${esc(t("Salvate"))}">${own.map((p, i) => `<option value="s${i}">${esc(p.name)}</option>`).join("")}</optgroup>` : "");
+    presetSel.value = pick;
+    q(".r-del").hidden = !pick.startsWith("s");
+  };
+  fillPresets();
+  presetSel.onchange = () => {
+    const v = presetSel.value;
+    q(".r-del").hidden = !v.startsWith("s");
+    if (!v) return;
+    const o = v.startsWith("p") ? { ...BLANK, ...PRESETS[+v.slice(1)].o } : { ...BLANK, ...(prefs.renamePresets || [])[+v.slice(1)]?.o };
+    put(o);
+    update();
+  };
+  q(".r-save").onclick = async () => {
+    const name = await promptBox({ title: t("Salva la preimpostazione"), label: t("Nome"), icon: "rename", note: t("Una con lo stesso nome viene sostituita.") });
+    if (!name?.trim()) return;
+    const own = (prefs.renamePresets || []).filter((p) => p.name !== name.trim());
+    own.push({ name: name.trim(), o: read() });
+    own.sort((a, b) => a.name.localeCompare(b.name));
+    save({ renamePresets: own });
+    fillPresets("s" + own.findIndex((p) => p.name === name.trim()));
+  };
+  q(".r-del").onclick = async () => {
+    const own = prefs.renamePresets || [];
+    const p = own[+presetSel.value.slice(1)];
+    if (!p || !(await confirmBox({ title: t("Eliminare la preimpostazione?"), message: esc(p.name), ok: t("Elimina"), danger: true, icon: "trash" }))) return;
+    save({ renamePresets: own.filter((x) => x !== p) });
+    fillPresets();
   };
   put(last);
   let focused = fields.name;
@@ -182,8 +276,35 @@ export function batchRename(app, pane, list) {
   const sum = q(".ren-sum");
   const ok = q(".btn.primary");
   let plan = [];
+  let reading = null;
+  /** The pictures' and songs' own data, read once when a mask asks for it. */
+  const needFacts = () => {
+    const o = read();
+    if (!MEDIA_TOKENS.test(o.name + o.ext) || reading) return false;
+    const want = list.filter((e) => !isDirLike(e) && !facts.has(e.path) && !isRemote(e.path));
+    if (!want.length) return false;
+    reading = (async () => {
+      let next = 0;
+      const one = async () => {
+        while (next < want.length) {
+          const e = want[next++];
+          facts.set(e.path, await api.media(e.path).catch(() => ({})));
+        }
+      };
+      await Promise.all([one(), one(), one(), one()]);
+      reading = null;
+      if (dlg.open) update();
+    })();
+    return true;
+  };
   const update = () => {
     let names;
+    if (needFacts() || reading) {
+      sum.style.color = "";
+      sum.textContent = t("Lettura dei dati dei file…");
+      ok.disabled = true;
+      return;
+    }
     sum.style.color = "";
     try {
       names = newNames(list, read());

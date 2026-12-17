@@ -23,6 +23,7 @@ export function quickLook(pane, onDownload) {
         <button class="icon-btn zin" title="${t("Ingrandisci")} (+)">${svg("zoomIn")}</button>
         <button class="icon-btn zfit" title="${t("Adatta alla finestra")} (0)">${svg("fit")}</button>
       </div>
+      <div class="ql-tracks" hidden></div>
       <button class="icon-btn dl" title="${t("Scarica")}">${svg("download")}</button>
       <button class="icon-btn open" title="${t("Apri in una nuova scheda del browser")}">${svg("external")}</button>
       <button class="icon-btn close" title="${t("Chiudi")} (Esc)">${svg("close")}</button></div>
@@ -46,6 +47,7 @@ export function quickLook(pane, onDownload) {
     const e = files[index];
     pane.selectPath(e.path);
     $(".ql-head b", dlg).textContent = e.name;
+    $(".ql-tracks", dlg).hidden = true;
     $(".ql-head small", dlg).textContent = `${kindLabel(e)} · ${size(e.size)} · ${dateTime(e.mtime)} · ${index + 1}/${files.length}`;
     $(".prev", dlg).hidden = index === 0;
     $(".next", dlg).hidden = index === files.length - 1;
@@ -80,8 +82,10 @@ export function quickLook(pane, onDownload) {
     } else if (kind === "video") {
       body.append(h(`<video src="${src}" controls autoplay></video>`));
       body.querySelector("video").onerror = () => nothing(e, t("Il browser non sa riprodurre questo formato."));
+      mediaTracks(body.querySelector("video"));
     } else if (kind === "audio") {
       body.append(h(`<div style="text-align:center">${iconHTML(e, "keep").replace('class="gi', 'style="font-size:96px;display:block;margin-bottom:20px" class="gi')}<audio src="${src}" controls autoplay></audio></div>`));
+      mediaTracks(body.querySelector("audio"));
     } else if (isBrowsable(e) && !pane.archive) {
       // like flea: what is inside, at a glance; Enter opens it as a folder
       body.append(h(`<div class="ql-wait">${t("Caricamento…")}</div>`));
@@ -124,6 +128,48 @@ export function quickLook(pane, onDownload) {
       }
     } else nothing(e);
   };
+  // the audio tracks of a film, where the browser tells them (not every browser does)
+  const mediaTracks = (m) => {
+    const box = $(".ql-tracks", dlg);
+    box.hidden = true;
+    box.innerHTML = "";
+    m.addEventListener("loadedmetadata", () => {
+      const tracks = m.audioTracks;
+      if (!tracks || tracks.length < 2) return;
+      const sel = h(`<select title="${t("Traccia audio")} (#)" aria-label="${t("Traccia audio")}"></select>`);
+      for (let i = 0; i < tracks.length; i++) {
+        const tr = tracks[i];
+        sel.append(new Option([tr.language, tr.label].filter(Boolean).join(" · ") || t("Traccia {n}", { n: i + 1 }), i, false, tr.enabled));
+      }
+      sel.onchange = () => {
+        for (let i = 0; i < tracks.length; i++) tracks[i].enabled = i === +sel.value;
+      };
+      box.append(sel);
+      box.hidden = false;
+    }, { once: true });
+  };
+  const media = () => body.querySelector("video, audio");
+  /** The keys of a playing film or song: true when the key was one of them. */
+  const mediaKey = (e) => {
+    const m = media();
+    if (!m || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === "SELECT") return false;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const seek = (s) => (m.currentTime = Math.max(0, Math.min(m.duration || Infinity, m.currentTime + s)));
+    if (k === " " || k === "k") m.paused ? m.play() : m.pause();
+    else if (k === "m") m.muted = !m.muted;
+    else if (k === "j") seek(-10);
+    else if (k === "l") seek(10);
+    else if (e.shiftKey && k === "ArrowLeft") seek(-5);
+    else if (e.shiftKey && k === "ArrowRight") seek(5);
+    else if (k === "f" && m.tagName === "VIDEO") document.fullscreenElement ? document.exitFullscreen() : m.requestFullscreen?.();
+    else if (k === "#") {
+      const sel = $(".ql-tracks select", dlg);
+      if (!sel) return true;
+      sel.value = String((+sel.value + 1) % sel.options.length);
+      sel.onchange();
+    } else return false;
+    return true;
+  };
   const nothing = (e, why) => {
     // a file left behind (its picture or its text failed late): the one shown now stays
     if (files[index] !== e) return;
@@ -150,13 +196,15 @@ export function quickLook(pane, onDownload) {
   $(".open", dlg).onclick = () => open(api.view(files[index].path), "_blank");
   dlg.addEventListener("keydown", (e) => {
     e.stopPropagation();
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") move(1), e.preventDefault();
+    // ours, also while the player has the focus (its own would act twice)
+    if (mediaKey(e)) e.preventDefault();
+    else if (e.key === "ArrowRight" || e.key === "ArrowDown") move(1), e.preventDefault();
     else if (e.key === "ArrowLeft" || e.key === "ArrowUp") move(-1), e.preventDefault();
     else if (viewer && (e.key === "+" || e.key === "=")) viewer.zoomIn(), e.preventDefault();
     else if (viewer && (e.key === "-" || e.key === "_")) viewer.zoomOut(), e.preventDefault();
     else if (viewer && e.key === "0") viewer.fit(), e.preventDefault();
     else if (viewer && e.key === "1") viewer.actual(), e.preventDefault();
-    else if (e.key === " " && e.target.tagName !== "VIDEO" && e.target.tagName !== "AUDIO") dlg.close(), e.preventDefault();
+    else if (e.key === " " && !media()) dlg.close(), e.preventDefault();
   });
   dlg.addEventListener("click", (e) => {
     if (e.target === body || (e.target.classList.contains("ql-stage") && !e.target.classList.contains("pannable"))) dlg.close();

@@ -3456,7 +3456,7 @@ dependencies = [
 
 [[package]]
 name = "synofile"
-version = "0.9.22"
+version = "0.9.23"
 dependencies = [
  "aes-gcm 0.10.3",
  "crc32fast",
@@ -3464,6 +3464,7 @@ dependencies = [
  "libc",
  "md-5 0.10.6",
  "nom-exif",
+ "regex",
  "russh",
  "russh-sftp",
  "serde",

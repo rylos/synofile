@@ -21,8 +21,8 @@ import { keyMethods } from "./keys.js";
 import { healthMethods } from "./health.js";
 
 // what each preference redraws when it changes (prefsChanged)
-const QUIET_PREFS = new Set(["tabs", "folderViews", "sort", "view", "sidebar", "singleClick", "vimKeys", "confirmDelete", "conflict", "limit", "openDialog", "notify", "dsmTray", "startIn", "newTabIn", "startFolder", "perFolder", "closeAtEnd", "pickerLast", "pickerRecent"]);
-const RESORT_PREFS = new Set(["showHidden", "foldersFirst", "hiddenLast", "expandFolders"]);
+const QUIET_PREFS = new Set(["tabs", "folderViews", "sort", "view", "sidebar", "singleClick", "vimKeys", "confirmDelete", "conflict", "limit", "openDialog", "notify", "dsmTray", "startIn", "newTabIn", "startFolder", "perFolder", "closeAtEnd", "pickerLast", "pickerRecent", "layouts", "renamePresets", "savedSearches", "folderPairs"]);
+const RESORT_PREFS = new Set(["showHidden", "foldersFirst", "hiddenLast", "expandFolders", "groups"]);
 const REPAINT_PREFS = new Set(["columns", "colWidths", "binarySizes", "relativeDates", "fullDates", "todayHighlight", "llColumns", "icons", "colors", "size", "density", "folderIcons", "info"]);
 const SIDEBAR_PREFS = new Set(["favorites", "showFavorites", "volumeNames", "volumeOrder", "folderIcons"]);
 
@@ -48,6 +48,12 @@ class App {
     this.popOutButton();
     $("#tab-new").innerHTML = svg("plus");
     $("#tab-new").onclick = () => this.newTab(this.newTabPath());
+    // the empty part of the tab bar: the layouts
+    $("#tabbar").addEventListener("contextmenu", (e) => {
+      if (e.target.closest(".tab, button, .tabbar-actions")) return;
+      e.preventDefault();
+      this.tabMenu(null, e.clientX, e.clientY);
+    });
     $("#open-settings").innerHTML = svg("settings");
     $("#theme-toggle").onclick = () => this.toggleTheme();
     this.renderThemeButton();
