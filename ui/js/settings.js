@@ -31,7 +31,7 @@ export const KEYS = [
 ];
 
 function row(label, hint, control) {
-  return `<div class="set-row"><div class="lbl"><span>${t(label)}</span>${hint ? `<small>${t(hint)}</small>` : ""}</div>${control}</div>`;
+  return `<div class="set-row"><div class="lbl"><span>${label}</span>${hint ? `<small>${t(hint)}</small>` : ""}</div>${control}</div>`;
 }
 const sw = (key) => `<label class="switch"><input type="checkbox" data-k="${key}" ${getK(key) ? "checked" : ""}><span></span></label>`;
 const sel = (key, options) =>
@@ -108,11 +108,47 @@ function body(section) {
 
 const GITHUB_MARK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>';
 
-/** Version and author, quiet, at the foot of the settings' sections. */
+/** Version and author, quiet, at the foot of the settings' sections; the version opens "About". */
 function credits() {
   const version = window.synofile?.version;
-  return `<div class="credits">${/^\d/.test(version || "") ? `<div>v${version}</div>` : ""}
+  return `<div class="credits">${/^\d/.test(version || "") ? `<button class="about-open" title="${t("Informazioni su SynoFile")}">v${version}</button>` : ""}
     <div class="author">Marco Ziliani<a href="https://github.com/rylos" target="_blank" rel="noopener" title="GitHub">${GITHUB_MARK}</a></div></div>`;
+}
+
+const REPO = "https://github.com/rylos/synofile";
+/** (name, role, GitHub profile) */
+const AUTHORS = () => [["Marco Ziliani", t("Autore e manutentore"), "https://github.com/rylos"]];
+
+/** "About SynoFile": name and version, what it is, authors, links. Names and the copyright line stay as they are in every language. */
+export function openAbout() {
+  const version = window.synofile?.version;
+  const link = (href, label, icon) =>
+    `<a class="about-row-link" href="${href}" target="_blank" rel="noopener noreferrer">${icon === "github" ? GITHUB_MARK : svg(icon)}<span>${t(label)}</span>${svg("external")}</a>`;
+  const dlg = dialog(`
+    <div class="dlg-head"><div class="dlg-icon">${svg("info")}</div><h2>${t("Informazioni su SynoFile")}</h2><button class="icon-btn x">${svg("close")}</button></div>
+    <div class="dlg-body about">
+      <div class="about-head">
+        <img class="about-logo" src="images/icon_256.png" alt="" width="48" height="48">
+        <div><div class="about-name">SynoFile</div>${/^\d/.test(version || "") ? `<div class="about-version">${t("Versione {version}", { version })}</div>` : ""}</div>
+      </div>
+      <p>${t("Software libero con licenza MIT: gratis per tutti, aziende comprese, con tutte le funzioni.")}</p>
+      <p class="about-copy">© 2026 Marco Ziliani</p>
+      <div class="about-section">
+        <div class="about-subtitle">${t("Autori")}</div>
+        ${AUTHORS().map(([name, role, profile]) => `<div class="about-person"><div><div class="about-person-name">${name}</div><div class="about-person-role">${role}</div></div>
+          <a class="icon-btn" href="${profile}" target="_blank" rel="noopener noreferrer" title="${profile}" aria-label="${profile}">${GITHUB_MARK}</a></div>`).join("")}
+        <div class="about-person"><div class="about-person-role">${t("E tutti quelli che mandano correzioni, traduzioni e idee su GitHub.")}</div></div>
+      </div>
+      <div class="about-links">
+        ${link(REPO, t("Progetto su GitHub"), "github")}
+        ${link(`${REPO}/graphs/contributors`, t("Contributori"), "users")}
+        ${link(`${REPO}/issues`, t("Segnala un problema o proponi un'idea"), "alert")}
+        ${link(`${REPO}/blob/main/LICENSE`, t("Licenza (MIT)"), "file")}
+      </div>
+    </div>
+    <div class="dlg-foot"><button class="btn primary ok">${t("Chiudi")}</button></div>`, { cls: "about-dlg" });
+  $(".x", dlg).onclick = $(".ok", dlg).onclick = () => dlg.close();
+  $(".ok", dlg).focus();
 }
 
 export function openSettings(start = "look") {
@@ -121,8 +157,10 @@ export function openSettings(start = "look") {
     <div class="settings"><nav>${SECTIONS.map(([k, i, l]) => `<button data-s="${k}">${svg(i)} ${t(l)}</button>`).join("")}${credits()}</nav><section></section></div>
     <div class="dlg-foot"><div class="left"><button class="btn ghost reset">${t("Ripristina predefiniti")}</button></div><button class="btn primary ok">${t("Fatto")}</button></div>`, { wide: true });
   const section = $("section", dlg);
+  const about = $(".about-open", dlg);
+  if (about) about.onclick = () => openAbout();
   const show = (s) => {
-    dlg.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.s === s));
+    dlg.querySelectorAll("nav button[data-s]").forEach((b) => b.classList.toggle("on", b.dataset.s === s));
     section.innerHTML = body(s);
     section.querySelectorAll("[data-k]").forEach((input) => {
       input.onchange = () => {
@@ -141,7 +179,7 @@ export function openSettings(start = "look") {
       };
     }
   };
-  dlg.querySelectorAll("nav button").forEach((b) => (b.onclick = () => show(b.dataset.s)));
+  dlg.querySelectorAll("nav button[data-s]").forEach((b) => (b.onclick = () => show(b.dataset.s)));
   $(".x", dlg).onclick = () => dlg.close();
   $(".ok", dlg).onclick = () => dlg.close();
   $(".reset", dlg).onclick = () => {

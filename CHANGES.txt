@@ -1,3 +1,6 @@
+v0.9.26
+- NEW — About SynoFile: version, licence, author and the links to the project, its contributors, problems and ideas, and the licence. It opens from the version at the foot of the Settings or from the ⋯ menu.
+
 v0.9.25
 - NEW — Technical details of a film or song in Quick Look (the ⓘ button or I): format, codec and HDR, resolution, frames per second, dropped frames, audio, tracks, subtitles, bitrate, how much is buffered and where the playback is, updated every half second.
 

@@ -1205,3 +1205,25 @@ dialog.dlg.perm-dlg { max-width: min(94vw, 820px); height: min(620px, 92vh); ove
   .app:has(.workspace.split) .sidebar { display: none; }
   .app:has(.workspace.split) .banners { left: 0; }
 }
+/* "About SynoFile" (settings.js openAbout) */
+.settings .credits .about-open { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.settings .credits .about-open:hover { color: var(--text); text-decoration: underline; }
+.dlg.about-dlg { width: min(460px, calc(100vw - 32px)); }
+.about { display: flex; flex-direction: column; gap: 14px; }
+.about p { margin: 0; }
+.about-head { display: flex; align-items: center; gap: 12px; }
+.about-logo { width: 48px; height: 48px; }
+.about-name { font-size: 20px; font-weight: 600; }
+.about-version, .about-person-role { color: var(--muted); font-size: 12px; }
+.about .about-copy { color: var(--text); }
+.about-section { display: flex; flex-direction: column; }
+.about-subtitle { font-weight: 600; margin-bottom: 4px; }
+.about-person { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); }
+.about-person-name { font-weight: 600; }
+.about-person svg, .about-row-link > svg:first-child { width: 16px; height: 16px; }
+.about-dlg svg[viewBox="0 0 16 16"] { fill: currentColor; }
+.about-links { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.about-row-link { display: flex; align-items: center; gap: 8px; padding: 8px 0; color: var(--accent); text-decoration: none; }
+.about-row-link span { flex: 1; min-width: 0; }
+.about-row-link > svg:last-child { width: 14px; height: 14px; }
+.about-row-link:hover span { text-decoration: underline; }

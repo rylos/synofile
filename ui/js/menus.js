@@ -8,7 +8,7 @@ import { int, parentOf, baseName, isDirLike } from "./format.js";
 import { isArchive, archiveStem, isDsmFolder } from "./icons.js";
 import { isBrowsable } from "./archive.js";
 import { openMenu, copyText, toast } from "./ui.js";
-import { openSettings } from "./settings.js";
+import { openSettings, openAbout } from "./settings.js";
 import { isRemote } from "./conns.js";
 import { selectByPattern, selectDifferences } from "./select.js";
 import { undo, undoLabel } from "./undo.js";
@@ -186,6 +186,7 @@ export const menuMethods = {
       "-",
       { label: t("Scorciatoie da tastiera"), icon: "keyboard", key: "?", action: () => openSettings("keys") },
       { label: t("Impostazioni"), icon: "settings", key: "Ctrl+,", action: () => openSettings() },
+      { label: t("Informazioni su SynoFile"), icon: "info", action: () => openAbout() },
     ]);
   },
 
