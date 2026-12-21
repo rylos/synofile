@@ -31,7 +31,7 @@ export const KEYS = [
 ];
 
 function row(label, hint, control) {
-  return `<div class="set-row"><div class="lbl"><span>${label}</span>${hint ? `<small>${t(hint)}</small>` : ""}</div>${control}</div>`;
+  return `<div class="set-row"><div class="lbl"><span>${t(label)}</span>${hint ? `<small>${t(hint)}</small>` : ""}</div>${control}</div>`;
 }
 const sw = (key) => `<label class="switch"><input type="checkbox" data-k="${key}" ${getK(key) ? "checked" : ""}><span></span></label>`;
 const sel = (key, options) =>
@@ -123,7 +123,7 @@ const AUTHORS = () => [["Marco Ziliani", t("Autore e manutentore"), "https://git
 export function openAbout() {
   const version = window.synofile?.version;
   const link = (href, label, icon) =>
-    `<a class="about-row-link" href="${href}" target="_blank" rel="noopener noreferrer">${icon === "github" ? GITHUB_MARK : svg(icon)}<span>${t(label)}</span>${svg("external")}</a>`;
+    `<a class="about-row-link" href="${href}" target="_blank" rel="noopener noreferrer">${icon === "github" ? GITHUB_MARK : svg(icon)}<span>${label}</span>${svg("external")}</a>`;
   const dlg = dialog(`
     <div class="dlg-head"><div class="dlg-icon">${svg("info")}</div><h2>${t("Informazioni su SynoFile")}</h2><button class="icon-btn x">${svg("close")}</button></div>
     <div class="dlg-body about">

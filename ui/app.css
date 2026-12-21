@@ -1206,7 +1206,7 @@ dialog.dlg.perm-dlg { max-width: min(94vw, 820px); height: min(620px, 92vh); ove
   .app:has(.workspace.split) .banners { left: 0; }
 }
 /* "About SynoFile" (settings.js openAbout) */
-.settings .credits .about-open { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.settings .credits .about-open { display: block; width: auto; margin: 0 auto; background: none; border: 0; border-radius: 0; padding: 0; color: inherit; font: inherit; text-align: center; cursor: pointer; }
 .settings .credits .about-open:hover { color: var(--text); text-decoration: underline; }
 .dlg.about-dlg { width: min(460px, calc(100vw - 32px)); }
 .about { display: flex; flex-direction: column; gap: 14px; }
