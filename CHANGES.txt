@@ -1,3 +1,12 @@
+v0.9.28
+- NEW — Transfer queue by disk and server: a transfer waits only for those that use the same disks or the same server, the others run together. Transfers on the same files keep their order: nothing is deleted before it has been copied. The queue is reordered by dragging, and says what each one waits for (transfer window › queued transfers).
+- NEW — The files of a transfer one by one: done, in progress, skipped, already there or failed and why; a file can be taken out before its turn (transfer window › files in the list).
+- NEW — Retry only what failed: at the end of a transfer with errors, also to and from a server. When a move had copied a file but could not delete the original, the original goes only if it has not changed since.
+- NEW — Skip names already there without asking: a box in the window of a copy or a move, also while it runs.
+- NEW — Warnings during a transfer: no data arriving, space that may not be enough, speed held back by the chosen limit.
+- NEW — Save the errors: as text or as a table (CSV).
+- The transfer window shows From and To on their own lines, the time left and the end beside the percentage, and what it is doing in words; in a low window the middle scrolls and the buttons stay in sight.
+
 v0.9.27
 - The titles of the rows in the Settings stayed in Italian in every other language (since 0.9.26): they are translated again.
 - The version at the foot of the Settings is centred above the author.

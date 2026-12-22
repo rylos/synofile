@@ -11,7 +11,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use super::{CHUNK, Cancelled, ConflictInfo, Decision, Engine, Op, Policy, Side, Step, hold, in_use, part_name};
+use super::{CHUNK, Cancelled, ConflictInfo, Decision, Engine, FileState, Op, Pair, Policy, Seen, Side, Step, hold, in_use, part_name};
 use crate::fsops::describe;
 use crate::remote::{self, Fs};
 
@@ -116,6 +116,17 @@ impl End {
             }
             End::Remote(fs) => fs.writer(&parts(p), None)?,
         })
+    }
+
+    /// The folders of `dir` missing below `top`, which is there.
+    fn mkdirs(&self, dir: &Path, top: &Path) -> io::Result<()> {
+        if dir == top || !dir.starts_with(top) || self.stat(dir).is_ok_and(|m| m.dir) {
+            return Ok(());
+        }
+        if let Some(up) = dir.parent() {
+            self.mkdirs(up, top)?;
+        }
+        self.mkdir(dir)
     }
 
     fn mkdir(&self, p: &Path) -> io::Result<()> {
@@ -256,6 +267,9 @@ impl Engine {
             }
         }
 
+        if !self.spec.pairs.is_empty() {
+            return self.r_second_try(&ends, &dest);
+        }
         // a move inside one server is a rename where the server can
         let same_server = remote::split_path(&sources[0]).map(|x| x.0) == remote::split_path(&dest).map(|x| x.0) && remote::is_remote(&dest);
         let mut slow = Vec::new();
@@ -272,6 +286,8 @@ impl Engine {
                     Ok(()) => {
                         self.p.files_done += 1;
                         self.p.instant += 1;
+                        self.files.add(&s, self.display(&s), 0);
+                        self.files.set(&s, FileState::Done, "");
                     }
                     Err(_) => slow.push(s),
                 }
@@ -285,11 +301,9 @@ impl Engine {
         }
 
         self.r_scan(&ends, &slow)?;
-        if let Some((free, _)) = ends.dst.space(&dest)
-            && free < self.p.bytes_total {
-                self.fatal = Some(t!("spazio insufficiente: servono {}, liberi {}", "not enough space: {} needed, {} free", super::human(self.p.bytes_total), super::human(free)));
-                return Ok(());
-            }
+        if !self.r_room(&ends, &dest) {
+            return Ok(());
+        }
         self.p.phase = if moving { "move" } else { "copy" }.into();
         self.p.method = "copy".into();
         let result = (|| {
@@ -311,10 +325,65 @@ impl Engine {
         result
     }
 
+    fn r_room(&mut self, ends: &Ends, dest: &Path) -> bool {
+        match ends.dst.space(dest) {
+            Some((free, _)) if free < self.p.bytes_total => {
+                self.fatal = Some(t!("spazio insufficiente: servono {}, liberi {}", "not enough space: {} needed, {} free", super::human(self.p.bytes_total), super::human(free)));
+                false
+            }
+            _ => true,
+        }
+    }
+
+    /// `second_try` where a side is a server.
+    fn r_second_try(&mut self, ends: &Ends, dest: &Path) -> Step<()> {
+        let moving = self.spec.op == Op::Move;
+        let (kept, pairs): (Vec<Pair>, Vec<Pair>) = self.spec.pairs.clone().into_iter().partition(|p| p.copied.is_some());
+        let sources: Vec<PathBuf> = pairs.iter().map(|p| p.src.clone()).collect();
+        self.r_scan(ends, &sources)?;
+        if !self.r_room(ends, dest) {
+            return Ok(());
+        }
+        self.p.files_total += kept.len() as u64;
+        self.p.phase = if moving { "move" } else { "copy" }.into();
+        self.p.method = "copy".into();
+        for p in pairs {
+            let (Some(dir), Some(name)) = (p.dst.parent(), p.dst.file_name().and_then(|n| n.to_str())) else { continue };
+            if let Err(e) = ends.dst.mkdirs(dir, dest) {
+                self.error(&p.src, &e);
+                self.try_again(&p.src, &p.dst, None);
+                self.files.set(&p.src, FileState::Failed, &self.last_error);
+                self.files.set_below(&p.src, FileState::Failed, &self.last_error);
+                match ends.src.stat(&p.src) {
+                    Ok(m) if m.dir => self.r_skip_tree(ends, &p.src),
+                    Ok(m) => self.r_skip(m),
+                    Err(_) => {}
+                }
+                continue;
+            }
+            let top = self.spec.roots.contains(&p.src);
+            self.r_item(ends, &p.src, None, dir, name, moving, top)?;
+        }
+        for p in kept {
+            self.checkpoint()?;
+            self.p.current = self.display(&p.src);
+            let sides = ends.src.stat(&p.src).ok().zip(ends.dst.stat(&p.dst).ok());
+            let same = sides.is_some_and(|(a, b)| a.file && b.file && p.copied == Some(Seen { size: a.size, mtime: a.mtime }) && a.size == b.size);
+            self.remove_kept(&p, same, |p| ends.src.remove(p, false));
+        }
+        if moving {
+            self.empty_folders(|d| ends.src.remove(d, true));
+        }
+        self.p.current.clear();
+        self.p.current_size = 0;
+        self.p.current_done = 0;
+        Ok(())
+    }
+
     fn r_scan(&mut self, ends: &Ends, sources: &[PathBuf]) -> Step<()> {
         self.p.phase = "scan".into();
         self.p.scanning = true;
-        let mut stack: Vec<(PathBuf, Option<Meta>)> = sources.iter().map(|s| (s.clone(), None)).collect();
+        let mut stack: Vec<(PathBuf, Option<Meta>)> = sources.iter().rev().map(|s| (s.clone(), None)).collect();
         let mut seen = 0u64;
         while let Some((path, meta)) = stack.pop() {
             seen += 1;
@@ -326,14 +395,17 @@ impl Engine {
             if linked(&ends.src, &path, meta, top, self.spec.op == Op::Move) {
                 // not gone into: one item, refused when its turn comes (`r_item`)
                 self.p.files_total += 1;
+                self.files.add(&path, self.display(&path), 0);
             } else if meta.dir {
                 self.p.dirs += 1;
+                self.files.add_dir(&path);
                 if let Ok(items) = ends.src.list(&path) {
-                    stack.extend(items.into_iter().map(|(n, m)| (path.join(n), Some(m))));
+                    stack.extend(items.into_iter().rev().map(|(n, m)| (path.join(n), Some(m))));
                 }
             } else {
                 self.p.files_total += 1;
                 self.p.bytes_total += meta.size;
+                self.files.add(&path, self.display(&path), meta.size);
             }
         }
         self.p.scanning = false;
@@ -344,6 +416,20 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     fn r_item(&mut self, ends: &Ends, src: &Path, meta: Option<Meta>, dest_dir: &Path, name: &str, moving: bool, top: bool) -> Step<()> {
         self.checkpoint()?;
+        let (mark, out) = self.begin(src);
+        if out {
+            if let Some(m) = meta.or_else(|| ends.src.stat(src).ok()) {
+                self.r_skip(m);
+            }
+            return Ok(());
+        }
+        self.r_item_in(ends, src, meta, dest_dir, name, moving, top)?;
+        self.settle(src, &dest_dir.join(name), mark);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn r_item_in(&mut self, ends: &Ends, src: &Path, meta: Option<Meta>, dest_dir: &Path, name: &str, moving: bool, top: bool) -> Step<()> {
         let meta = match meta.map(Ok).unwrap_or_else(|| ends.src.stat(src)) {
             Ok(m) => m,
             Err(e) => {
@@ -399,6 +485,7 @@ impl Engine {
                 self.p.files_done += 1;
                 if moving
                     && let Err(e) = ends.src.remove(src, false) {
+                        self.kept = Some((target, Seen { size: meta.size, mtime: meta.mtime }));
                         self.error_msg(src, t!("copiato, ma l'originale non si cancella: {}", "copied, but the original cannot be deleted: {}", describe(&e)));
                     }
             }
@@ -487,7 +574,7 @@ impl Engine {
     fn r_decide(&mut self, ends: &Ends, src: &Path, meta: Meta, target: &Path, old: Meta) -> Step<Decision> {
         let dir = target.parent().unwrap_or(Path::new("/")).to_path_buf();
         let name = target.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
-        let policy = match self.apply_all.unwrap_or(self.spec.conflict) {
+        let policy = match self.policy() {
             Policy::Ask => {
                 self.conflicts += 1;
                 let info = ConflictInfo {
@@ -531,7 +618,10 @@ impl Engine {
         let result = self.r_fill(&mut input, &mut output);
         drop(input);
         let result = result.and_then(|hash| {
-            output.finish()?;
+            self.flushing(true);
+            let ended = output.finish();
+            self.flushing(false);
+            ended?;
             if let Some(hash) = hash {
                 self.r_verify(ends, &part, meta.size, hash)?;
             }
@@ -599,6 +689,7 @@ impl Engine {
         let sources = self.spec.sources.clone();
         let Some(first) = sources.first() else { return Ok(()) };
         let Some(end) = self.connect(first) else { return Ok(()) };
+        let mut last = None;
         self.p.phase = "delete".into();
         self.p.method = "delete".into();
         self.p.scanning = true;
@@ -621,7 +712,10 @@ impl Engine {
             if folder {
                 match end.list(&path) {
                     Ok(items) => stack.extend(items.into_iter().map(|(n, m)| (path.join(n), Some(m)))),
-                    Err(e) => self.error(&path, &e),
+                    Err(e) => {
+                        self.error(&path, &e);
+                        self.delete_failed(&path, &mut last);
+                    }
                 }
             }
         }
@@ -634,6 +728,7 @@ impl Engine {
             if let Err(e) = end.remove(&path, dir)
                 && !(dir && e.raw_os_error() == Some(libc::ENOTEMPTY)) {
                     self.error(&path, &e);
+                    self.delete_failed(&path, &mut last);
                 }
             self.p.files_done += 1;
         }

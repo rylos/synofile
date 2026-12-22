@@ -81,9 +81,15 @@ fn route(req: &Request, out: &mut impl Write) -> Result<(), ApiError> {
             let conns = if remote { load_conns(&user) } else { Vec::new() };
             package_only()?;
             let spec = job_spec(&shares, &conns, &user.name, &body)?;
-            let info = daemon::Info { sources: body.sources.clone(), dest: body.dest.clone(), permanent: body.permanent };
+            let info = daemon::Info { sources: body.sources.clone(), dest: body.dest.clone(), permanent: body.permanent, again: None };
             let answer = ask_daemon(&json!({ "cmd": "submit", "user": user, "spec": spec, "info": info, "lang": crate::lang::code() }))?;
             reply(out, &answer)
+        }
+        "jobs/files" => {
+            package_only()?;
+            let id: u64 = req.param("id").and_then(|s| s.parse().ok()).unwrap_or(0);
+            let since: u64 = req.param("since").and_then(|s| s.parse().ok()).unwrap_or(0);
+            reply(out, &ask_daemon(&json!({ "cmd": "files", "user": user.name, "id": id, "since": since, "lang": crate::lang::code() }))?)
         }
         "jobs/control" => {
             method(req, "POST")?;
@@ -350,6 +356,8 @@ fn job_spec(shares: &[Share], conns: &[crate::remote::Conn], user: &str, body: &
         members: body.members.iter().map(|m| valid_member(m)).collect::<Result<_, _>>()?,
         expect: body.expect.clone(),
         remotes,
+        pairs: Vec::new(),
+        roots: Vec::new(),
     })
 }
 

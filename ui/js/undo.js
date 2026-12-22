@@ -64,7 +64,7 @@ export function recordTransfer(id, op, sources, dest, fresh) {
   push({
     label: op === "move" ? t("Sposta {n} in «{d}»", { n, d: baseName(dest) || dest }) : t("Copia {n} in «{d}»", { n, d: baseName(dest) || dest }),
     run: async () => {
-      const job = transfers.all().find((j) => j.id === id);
+      const job = transfers.latest(id);
       if (job && !["done", "failed", "cancelled"].includes(job.state)) throw new Error(t("il trasferimento è ancora in corso"));
       if (op === "move") {
         // back where each came from, one move per folder of origin

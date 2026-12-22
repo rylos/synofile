@@ -81,6 +81,48 @@ pub struct Spec {
     /// the remote connections the paths name (`/:<id>/…`), secrets included
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remotes: Vec<crate::remote::Conn>,
+    /// copy and move, a second try of what failed: each item with the place
+    /// it was going to, instead of `sources` into `dest`
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pairs: Vec<Pair>,
+    /// with `pairs`: the items of the first try. A move removes their
+    /// folders once they are empty
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roots: Vec<PathBuf>,
+}
+
+/// An item that failed and where it was going.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pair {
+    pub src: PathBuf,
+    pub dst: PathBuf,
+    /// a move that copied it and could not delete the original: only that is
+    /// left to do. The original's size and date when it was copied
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied: Option<Seen>,
+}
+
+/// What a file of a transfer has come to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileState {
+    Waiting,
+    Running,
+    Done,
+    /// taken out by the user before its turn
+    Skipped,
+    /// left out because its name was there already
+    Exists,
+    Failed,
+}
+
+/// A change in the list of the files: the row, its state, why it failed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RowChange {
+    pub i: u32,
+    pub s: FileState,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub msg: String,
 }
 
 impl Spec {
@@ -132,6 +174,12 @@ pub enum Event {
     Progress(Progress),
     Conflict(ConflictInfo),
     Error { path: String, msg: String },
+    /// files found, in the order they will be copied (name and size), and
+    /// how many are past the end of the list
+    Files { rows: Vec<(String, u64)>, more: u64 },
+    Rows { set: Vec<RowChange> },
+    /// an item that can be tried again
+    Again(Pair),
     Done { status: Status, msg: String },
 }
 
@@ -174,6 +222,12 @@ pub struct Progress {
     /// renaming, cloned): the bar takes them, the speed does not
     #[serde(default)]
     pub bytes_free: u64,
+    /// a moment with no data to count: "flush", the last writes reaching the disk
+    #[serde(default)]
+    pub step: String,
+    /// the volume is filling up: bytes still to write, bytes free
+    #[serde(default)]
+    pub short: Option<(u64, u64)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -203,6 +257,10 @@ pub enum Command {
     Cancel,
     Limit { bps: u64 },
     Answer { id: u64, action: Policy, all: bool },
+    /// for the names already there from now on
+    Policy { policy: Policy },
+    /// a file of the list taken out, or put back, before its turn
+    Skip { i: u32, skip: bool },
 }
 
 #[cfg(test)]
@@ -237,6 +295,8 @@ mod tests {
             members: Vec::new(),
             expect: Vec::new(),
             remotes: vec![conn],
+            pairs: Vec::new(),
+            roots: Vec::new(),
         };
         let clean = spec.without_secrets();
         let text = serde_json::to_string(&clean).unwrap();

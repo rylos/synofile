@@ -16,15 +16,21 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use super::protocol::{Command, ConflictInfo, Event, Op, Policy, Progress, Spec, Status};
+use super::protocol::{Command, ConflictInfo, Event, Expect, FileState, Op, Pair, Policy, Progress, Spec, Status};
+use super::queue::Uses;
 use crate::identity::User;
 
-const MAX_PARALLEL: usize = 2;
+/// Jobs with nothing in common run together, up to this many.
+const MAX_PARALLEL: usize = 8;
 const SAMPLE_EVERY: Duration = Duration::from_millis(250);
 const MAX_SAMPLES: usize = 2400;
 const MAX_ERRORS: usize = 500;
 const KEEP_FINISHED: Duration = Duration::from_secs(24 * 3600);
 const MAX_JOBS: usize = 200;
+/// Items of one job kept to be tried again.
+const MAX_AGAIN: usize = 20_000;
+/// Rows of the lists of files kept for the jobs over, all together.
+const MAX_OLD_ROWS: usize = 100_000;
 
 pub fn socket_path() -> PathBuf {
     crate::var_dir().join("transfers.sock")
@@ -37,6 +43,9 @@ pub struct Info {
     pub dest: Option<String>,
     #[serde(default)]
     pub permanent: bool,
+    /// a second try: how many items it repeats
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -45,6 +54,8 @@ pub enum Request {
     Ping,
     Submit { user: User, spec: Box<Spec>, info: Info },
     List { user: String, since: u64 },
+    /// the list of a job's files: the rows changed after revision `since`
+    Files { user: String, id: u64, since: u64 },
     Control {
         user: String,
         id: u64,
@@ -59,6 +70,14 @@ pub enum Request {
         conflict: Option<u64>,
         #[serde(default)]
         password: Option<String>,
+        /// skip: the row of the list, and whether it is taken out
+        #[serde(default)]
+        row: Option<u32>,
+        #[serde(default)]
+        skip: bool,
+        /// move: the waiting job this one goes before; none for the end
+        #[serde(default)]
+        before: Option<u64>,
     },
 }
 
@@ -86,6 +105,25 @@ pub struct ErrorItem {
     pub msg: String,
 }
 
+/// What a queued job waits for.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Waits {
+    /// the job, when it is the same user's
+    pub id: Option<u64>,
+    /// it touches the same files; else it only uses the same disk or server
+    pub files: bool,
+}
+
+struct Row {
+    path: String,
+    size: u64,
+    state: FileState,
+    msg: String,
+    /// the user took it out: it will be skipped when its turn comes
+    out: bool,
+    rev: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct JobView {
     pub id: u64,
@@ -110,6 +148,13 @@ pub struct JobView {
     /// stopped by a restart of the package: it can be run again
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub interrupted: bool,
+    /// items that failed and can be tried again on their own
+    pub again: usize,
+    /// files in the list, those past its end, and its revision
+    pub rows: usize,
+    pub rows_more: u64,
+    pub rows_rev: u64,
+    pub waits: Option<Waits>,
 }
 
 struct Job {
@@ -124,6 +169,9 @@ struct Job {
     start_instant: Option<Instant>,
     finished_at: Option<Instant>,
     force: bool,
+    uses: Uses,
+    rows: Vec<Row>,
+    again: Vec<Pair>,
     /// back from the journal, its temporary files still being removed: it
     /// cannot run again yet, and its journal entry stays until done
     cleaning: bool,
@@ -144,6 +192,7 @@ impl Job {
             self.finished_at = Some(Instant::now());
             self.view.finished = Some(now_ms());
             self.stdin = None;
+            self.view.waits = None;
             if !self.cleaning {
                 let _ = std::fs::remove_file(journal_path(self.view.id));
             }
@@ -285,7 +334,13 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                 policy: spec.conflict,
                 samples: Vec::new(),
                 interrupted: false,
+                again: 0,
+                rows: 0,
+                rows_more: 0,
+                rows_rev: 0,
+                waits: None,
             };
+            let uses = Uses::of(&spec);
             journal(&JournalEntry { id: new_id, user: user.clone(), spec: spec.without_secrets(), info: view.info.clone(), created: view.created });
             let job = Job {
                 view,
@@ -298,15 +353,16 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                 last_sample: None,
                 start_instant: None,
                 finished_at: None,
-                // deletions are quick and should not wait behind a big copy
                 force: false,
+                uses,
+                rows: Vec::new(),
+                again: Vec::new(),
                 cleaning: false,
             };
-            let force = job.spec.op == Op::Delete;
             {
                 let mut list = jobs.lock().unwrap();
                 prune(&mut list);
-                list.push_back(Job { force, ..job });
+                list.push_back(job);
             }
             schedule(jobs);
             serde_json::json!({ "id": new_id })
@@ -328,7 +384,24 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                 .collect();
             serde_json::json!({ "jobs": views, "now": now })
         }
-        Request::Control { user, id, action, policy, all, bps, conflict, password } => {
+        Request::Files { user, id, since } => {
+            let list = jobs.lock().unwrap();
+            let Some(job) = list.iter().find(|j| j.view.id == id && j.owner.eq_ignore_ascii_case(&user)) else {
+                return serde_json::json!({ "error": t!("trasferimento inesistente", "no such transfer") });
+            };
+            // [row, path, size, state, why, taken out]
+            let rows: Vec<_> = job
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.rev > since)
+                .map(|(i, r)| (i, r.path.clone(), r.size, r.state, r.msg.clone(), r.out))
+                .collect();
+            let (rev, total, more) = (job.view.rows_rev, job.rows.len(), job.view.rows_more);
+            drop(list);
+            serde_json::json!({ "rows": rows, "rev": rev, "total": total, "more": more })
+        }
+        Request::Control { user, id, action, policy, all, bps, conflict, password, row, skip, before } => {
             let mut list = jobs.lock().unwrap();
             let Some(index) = list.iter().position(|j| j.view.id == id && j.owner.eq_ignore_ascii_case(&user)) else {
                 return serde_json::json!({ "error": t!("trasferimento inesistente", "no such transfer") });
@@ -352,7 +425,10 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                 "cancel" if job.view.state == State::Queued => {
                     job.view.msg = t!("annullato", "cancelled");
                     job.set_state(State::Cancelled);
-                    true
+                    // others may have been waiting for it
+                    drop(list);
+                    schedule(jobs);
+                    return serde_json::json!({ "ok": true });
                 }
                 "cancel" if !job.view.state.finished() => job.send(&Command::Cancel),
                 "answer" if job.view.state == State::Conflict || job.view.state == State::Paused => {
@@ -381,7 +457,53 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                     job.spec.limit = bps;
                     job.view.state == State::Queued || job.send(&Command::Limit { bps })
                 }
+                "policy" if !job.view.state.finished() => {
+                    let policy = policy.unwrap_or_default();
+                    job.view.policy = policy;
+                    if job.view.state == State::Queued {
+                        job.spec.conflict = policy;
+                        true
+                    } else {
+                        let ok = job.send(&Command::Policy { policy });
+                        // the question on screen gets the same answer
+                        if ok
+                            && policy != Policy::Ask
+                            && let Some(c) = job.view.conflict.take()
+                        {
+                            job.send(&Command::Answer { id: c.id, action: policy, all: true });
+                            if job.view.state == State::Conflict {
+                                job.set_state(State::Running);
+                            }
+                        }
+                        ok
+                    }
+                }
+                "skip" if !job.view.state.finished() => {
+                    let i = row.unwrap_or(u32::MAX);
+                    let waiting = job.rows.get(i as usize).is_some_and(|r| r.state == FileState::Waiting);
+                    let ok = waiting && job.send(&Command::Skip { i, skip });
+                    if ok {
+                        job.view.rows_rev += 1;
+                        let rev = job.view.rows_rev;
+                        let r = &mut job.rows[i as usize];
+                        (r.out, r.rev) = (skip, rev);
+                    }
+                    ok
+                }
+                "move" if job.view.state == State::Queued => {
+                    if !reorder(&mut list, id, before) {
+                        return serde_json::json!({ "error": t!("i trasferimenti che usano gli stessi file restano nel loro ordine", "transfers that use the same files stay in their order") });
+                    }
+                    drop(list);
+                    schedule(jobs);
+                    return serde_json::json!({ "ok": true });
+                }
                 "start" if job.view.state == State::Queued => {
+                    // whatever the disks do; not while its files are in use
+                    if blocker(&list, index).is_some_and(|b| b.1) {
+                        return serde_json::json!({ "error": t!("aspetta un trasferimento che sta usando gli stessi file", "it waits for a transfer that is using the same files") });
+                    }
+                    let job = &mut list[index];
                     job.force = true;
                     drop(list);
                     schedule(jobs);
@@ -400,12 +522,14 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                         return serde_json::json!({ "error": t!("pulizia dei file temporanei in corso: riprova tra poco", "the temporary files are still being cleaned up: try again shortly") });
                     }
                     let job = &list[index];
-                    // the same job again, with the archive's password
-                    let mut spec = job.spec.clone();
+                    // the same job again, with the archive's password; or only
+                    // what failed, when the rest is done
+                    let (mut spec, again) = second_try(job);
                     if password.is_some() {
                         spec.password = password;
                     }
-                    let (user, info) = (job.user.clone(), job.view.info.clone());
+                    let (user, mut info) = (job.user.clone(), job.view.info.clone());
+                    info.again = again;
                     list.remove(index);
                     drop(list);
                     // the connections as saved now: a job back from the
@@ -436,19 +560,118 @@ fn prune(list: &mut VecDeque<Job>) {
             None => break,
         }
     }
+    // the lists of files of the older jobs go first
+    let mut kept = 0;
+    for j in list.iter_mut().rev().filter(|j| j.view.state.finished()) {
+        kept += j.rows.len();
+        if kept > MAX_OLD_ROWS && !j.rows.is_empty() {
+            j.rows = Vec::new();
+            (j.view.rows, j.view.rows_more) = (0, 0);
+        }
+    }
 }
 
-/// Starts queued jobs while there is room, and forced ones at once.
+/// What a finished job does when run again: all of it when it was cut short
+/// or never got going, else only the items that failed (and how many).
+fn second_try(job: &Job) -> (Spec, Option<usize>) {
+    let mut spec = job.spec.clone();
+    if job.again.is_empty() || job.view.interrupted || job.view.state != State::Done {
+        return (spec, job.view.info.again);
+    }
+    let mut seen = std::collections::HashSet::new();
+    let pairs: Vec<Pair> = job.again.iter().filter(|p| seen.insert(p.src.clone())).cloned().collect();
+    let n = pairs.len();
+    // the answers given on the way hold
+    spec.conflict = job.view.policy;
+    match spec.op {
+        Op::Copy | Op::Move => {
+            if spec.roots.is_empty() {
+                spec.roots = std::mem::take(&mut spec.sources);
+            }
+            spec.sources = pairs.iter().map(|p| p.src.clone()).collect();
+            spec.pairs = pairs;
+        }
+        Op::Sync => {
+            let root = spec.sources.first().cloned().unwrap_or_default();
+            let seen: std::collections::HashMap<String, Expect> = spec.members.iter().cloned().zip(spec.expect.iter().copied()).collect();
+            spec.members = pairs.iter().filter_map(|p| Some(p.src.strip_prefix(&root).ok()?.to_str()?.to_string())).collect();
+            // inside a folder that was missing on the other side nothing was
+            // there: what appeared since is not replaced
+            spec.expect = spec.members.iter().map(|m| seen.get(m).copied().unwrap_or_default()).collect();
+        }
+        _ => spec.sources = pairs.into_iter().map(|p| p.src).collect(),
+    }
+    (spec, Some(n))
+}
+
+/// Puts a waiting job before another of the same user, or last. The places
+/// in the queue stay theirs: nobody else's job moves. It goes one place at a
+/// time and stops where it would change the order of two jobs on the same
+/// files: what one copies the other may delete. False when it cannot move.
+fn reorder(list: &mut VecDeque<Job>, id: u64, before: Option<u64>) -> bool {
+    let Some(owner) = list.iter().find(|j| j.view.id == id).map(|j| j.owner.clone()) else { return false };
+    let places: Vec<usize> = (0..list.len()).filter(|&i| list[i].view.state == State::Queued && list[i].owner == owner).collect();
+    let Some(from) = places.iter().position(|&i| list[i].view.id == id) else { return false };
+    let target = before.and_then(|b| places.iter().position(|&i| list[i].view.id == b));
+    let to = match target {
+        Some(t) if t > from => t - 1,
+        Some(t) => t,
+        None => places.len() - 1,
+    };
+    let mut at = from;
+    while at != to {
+        let next = if to > at { at + 1 } else { at - 1 };
+        let (a, b) = (places[at.min(next)], places[at.max(next)]);
+        // the two change places, passing whatever is between them
+        let tied = list[a].uses.tied(&list[b].uses)
+            || (a + 1..b).any(|m| !list[m].view.state.finished() && (list[a].uses.tied(&list[m].uses) || list[b].uses.tied(&list[m].uses)));
+        if tied {
+            break;
+        }
+        list.swap(a, b);
+        at = next;
+    }
+    at != from || to == from
+}
+
+/// The job the queued one at `i` waits for, and whether for its files; none
+/// when it can start.
+fn blocker(list: &VecDeque<Job>, i: usize) -> Option<(usize, bool)> {
+    let me = &list[i];
+    let running = |j: &Job| !j.view.state.finished() && j.view.state != State::Queued;
+    // those before it, and any that runs already
+    let ahead = || list.iter().enumerate().filter(|(k, j)| *k != i && (running(j) || (*k < i && j.view.state == State::Queued)));
+    if let Some((k, _)) = ahead().find(|(_, j)| me.uses.needs(&j.uses)) {
+        return Some((k, true));
+    }
+    if me.force {
+        return None;
+    }
+    // one that waits for an answer leaves its disks idle
+    if let Some((k, _)) = ahead().find(|(_, j)| j.view.state != State::Conflict && me.uses.shares(&j.uses)) {
+        return Some((k, false));
+    }
+    let mut busy = ahead().filter(|(_, j)| running(j));
+    let first = busy.next();
+    (busy.count() + 1 >= MAX_PARALLEL).then(|| first.map(|(k, _)| (k, false))).flatten()
+}
+
+/// Starts the queued jobs that wait for nothing, and notes what the others
+/// wait for.
 fn schedule(jobs: &Jobs) {
     let mut list = jobs.lock().unwrap();
-    let mut running = list.iter().filter(|j| !j.view.state.finished() && j.view.state != State::Queued).count();
-    let ids: Vec<u64> = list.iter().filter(|j| j.view.state == State::Queued).map(|j| j.view.id).collect();
-    for id in ids {
-        let job = list.iter_mut().find(|j| j.view.id == id).unwrap();
-        if running >= MAX_PARALLEL && !job.force {
+    for i in 0..list.len() {
+        if list[i].view.state != State::Queued {
             continue;
         }
-        running += 1;
+        if let Some((k, files)) = blocker(&list, i) {
+            let id = (list[k].owner == list[i].owner).then_some(list[k].view.id);
+            list[i].view.waits = Some(Waits { id, files });
+            continue;
+        }
+        let job = &mut list[i];
+        job.view.waits = None;
+        let id = job.view.id;
         match spawn(job) {
             Ok(stdout) => {
                 let jobs = Arc::clone(jobs);
@@ -457,7 +680,6 @@ fn schedule(jobs: &Jobs) {
             Err(e) => {
                 job.view.msg = t!("impossibile avviare la copia: {}", "the copy cannot start: {}", e);
                 job.set_state(State::Failed);
-                running -= 1;
             }
         }
     }
@@ -543,6 +765,31 @@ fn follow(jobs: &Jobs, id: u64, stdout: std::process::ChildStdout) {
                 job.view.conflict = Some(c);
                 if job.view.state == State::Running {
                     job.set_state(State::Conflict);
+                }
+                // its disks are idle until the answer: the next one may use them
+                drop(list);
+                schedule(jobs);
+            }
+            Event::Files { rows, more } => {
+                job.view.rows_rev += 1;
+                let rev = job.view.rows_rev;
+                job.rows.extend(rows.into_iter().map(|(path, size)| Row { path, size, state: FileState::Waiting, msg: String::new(), out: false, rev }));
+                job.view.rows = job.rows.len();
+                job.view.rows_more = more;
+            }
+            Event::Rows { set } => {
+                job.view.rows_rev += 1;
+                let rev = job.view.rows_rev;
+                for c in set {
+                    if let Some(r) = job.rows.get_mut(c.i as usize) {
+                        (r.state, r.msg, r.rev) = (c.s, c.msg, rev);
+                    }
+                }
+            }
+            Event::Again(pair) => {
+                if job.again.len() < MAX_AGAIN {
+                    job.again.push(pair);
+                    job.view.again = job.again.len();
                 }
             }
             Event::Error { path, msg } => {
@@ -736,6 +983,11 @@ fn interrupted(e: JournalEntry, cleaning: bool) -> Job {
         policy: e.spec.conflict,
         samples: Vec::new(),
         interrupted: true,
+        again: 0,
+        rows: 0,
+        rows_more: 0,
+        rows_rev: 0,
+        waits: None,
     };
     let mut job = Job {
         view,
@@ -749,6 +1001,9 @@ fn interrupted(e: JournalEntry, cleaning: bool) -> Job {
         start_instant: None,
         finished_at: None,
         force: false,
+        uses: Uses::default(),
+        rows: Vec::new(),
+        again: Vec::new(),
         cleaning,
     };
     job.set_state(State::Failed);
@@ -778,7 +1033,7 @@ pub fn call(request: &serde_json::Value) -> io::Result<serde_json::Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::overlaps;
+    use super::*;
 
     #[test]
     fn folders_overlap() {
@@ -787,5 +1042,103 @@ mod tests {
         assert!(overlaps("/Film/2024", "/Film"));
         assert!(!overlaps("/Film", "/Filmati"));
         assert!(!overlaps("/Film/a", "/Film/b"));
+    }
+
+    fn job(id: u64, owner: &str, op: &str, src: &str, dest: Option<&str>) -> Job {
+        let spec: Spec = serde_json::from_value(serde_json::json!({ "op": op, "sources": [src], "dest": dest })).unwrap();
+        let user: User = serde_json::from_value(serde_json::json!({ "name": owner, "uid": 1, "gid": 1, "groups": [], "home": "/" })).unwrap();
+        let info = Info { sources: Vec::new(), dest: None, permanent: false, again: None };
+        let mut j = interrupted(JournalEntry { id, user, spec: spec.clone(), info, created: 0 }, false);
+        j.view.interrupted = false;
+        j.view.state = State::Queued;
+        j.uses = Uses::of(&spec);
+        j
+    }
+
+    fn ids(list: &VecDeque<Job>) -> Vec<u64> {
+        list.iter().map(|j| j.view.id).collect()
+    }
+
+    #[test]
+    fn the_queue_by_disk_and_by_file() {
+        // servers stand for disks: every one its own
+        let mut list: VecDeque<Job> = [
+            job(1, "a", "copy", "/:s1/x/f", Some("/:s2/x")),
+            job(2, "a", "copy", "/:s2/x/g", Some("/:s2/y")),
+            job(3, "b", "copy", "/:s3/x/g", Some("/:s4/y")),
+            job(4, "a", "delete", "/:s1/x", None),
+            job(5, "a", "delete", "/:s1/z", None),
+        ]
+        .into();
+        assert_eq!(blocker(&list, 0), None);
+        list[0].view.state = State::Running;
+        assert_eq!(blocker(&list, 1), Some((0, false)));
+        assert_eq!(blocker(&list, 2), None);
+        assert_eq!(blocker(&list, 3), Some((0, true)));
+        assert_eq!(blocker(&list, 4), None);
+        // started by hand: the disk may be shared, the files not
+        (list[1].force, list[3].force) = (true, true);
+        assert_eq!(blocker(&list, 1), None);
+        assert_eq!(blocker(&list, 3), Some((0, true)));
+        list[1].force = false;
+        // waiting for an answer it leaves the disks, not the files
+        list[0].view.state = State::Conflict;
+        assert_eq!(blocker(&list, 1), None);
+        assert_eq!(blocker(&list, 3), Some((0, true)));
+        list[0].view.state = State::Done;
+        assert_eq!(blocker(&list, 3), None);
+    }
+
+    #[test]
+    fn reorders_only_ones_own_jobs() {
+        let mut list: VecDeque<Job> = [(1, "a"), (2, "b"), (3, "a"), (4, "a"), (5, "b")].map(|(i, o)| job(i, o, "copy", &format!("/:s1/x/{i}"), Some("/:s2/x"))).into();
+        reorder(&mut list, 4, Some(1));
+        assert_eq!(ids(&list), [4, 2, 1, 3, 5]);
+        reorder(&mut list, 4, None);
+        assert_eq!(ids(&list), [1, 2, 3, 4, 5]);
+        // before a job of somebody else: last, and theirs stay where they were
+        reorder(&mut list, 1, Some(2));
+        assert_eq!(ids(&list), [3, 2, 4, 1, 5]);
+    }
+
+    #[test]
+    fn jobs_on_the_same_files_keep_their_order() {
+        let queue = |jobs: &[(u64, &str, &str, &str, Option<&str>)]| jobs.iter().map(|(i, o, op, s, d)| job(*i, o, op, s, *d)).collect::<VecDeque<Job>>();
+        // copied, then copied on; and copied, then deleted
+        for second in [("copy", "/:s2/x/f", Some("/:s3/y")), ("delete", "/:s1/x", None)] {
+            let mut list = queue(&[(1, "a", "copy", "/:s1/x/f", Some("/:s2/x")), (2, "a", "copy", "/:s8/k", Some("/:s9")), (3, "a", second.0, second.1, second.2)]);
+            assert!(reorder(&mut list, 3, Some(1)));
+            assert_eq!(ids(&list), [1, 3, 2]);
+            assert!(!reorder(&mut list, 3, Some(1)));
+            // nor the first after the second
+            assert!(!reorder(&mut list, 1, None));
+            assert_eq!(ids(&list), [1, 3, 2]);
+        }
+        // past somebody else's job on the same files neither
+        let mut list = queue(&[(1, "a", "copy", "/:s8/k", Some("/:s9")), (2, "b", "copy", "/:s1/x/f", Some("/:s2/x")), (3, "a", "delete", "/:s1/x", None)]);
+        assert!(!reorder(&mut list, 3, Some(1)));
+        assert_eq!(ids(&list), [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_second_try_repeats_what_failed() {
+        let mut j = job(1, "a", "move", "/v/d", Some("/w"));
+        j.view.state = State::Done;
+        let p = Pair { src: "/v/d/f".into(), dst: "/w/d/f".into(), copied: None };
+        j.again = vec![p.clone(), p.clone()];
+        let (spec, n) = second_try(&j);
+        assert_eq!((spec.pairs.as_slice(), n), ([p.clone()].as_slice(), Some(1)));
+        assert_eq!((spec.sources, spec.roots), (vec![PathBuf::from("/v/d/f")], vec![PathBuf::from("/v/d")]));
+        // cut short: all of it
+        j.view.interrupted = true;
+        let (spec, n) = second_try(&j);
+        assert_eq!((spec.sources, spec.pairs.len(), n), (vec![PathBuf::from("/v/d")], 0, None));
+        let mut j = job(1, "a", "sync", "/v", Some("/w"));
+        j.view.state = State::Done;
+        let seen = Expect { src: Some(super::super::protocol::Seen { size: 1, mtime: 2 }), dst: None };
+        (j.spec.members, j.spec.expect) = (vec!["a".into(), "b".into()], vec![Expect::default(), seen]);
+        j.again = vec![Pair { src: "/v/b".into(), dst: "/w/b".into(), copied: None }];
+        let (spec, _) = second_try(&j);
+        assert_eq!((spec.members, spec.expect), (vec!["b".to_string()], vec![seen]));
     }
 }

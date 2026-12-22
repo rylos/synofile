@@ -52,6 +52,19 @@ const LIMITS = [0, 5, 10, 25, 50, 100, 200, 500];
 const MAX_SAMPLES = 2400;
 // the most recent samples are never thinned: the speed shown reads them
 const KEEP_RECENT = 240;
+// no data for this long: the speed and the time left mean nothing any more, then the window says so
+const STILL_MS = 5000;
+const STALL_MS = 8000;
+// height of a row in the list of files (app.css .xf-files)
+const ROW_H = 24;
+// a job run again gets a new id: old id -> new one
+const became = new Map();
+
+/** Job `id`, or the one that took its place when it was run again. */
+export function latest(id) {
+  while (became.has(id)) id = became.get(id);
+  return jobs.get(id);
+}
 
 export const finished = (j) => ["done", "failed", "cancelled"].includes(j.state);
 // "done" where every item failed reads as a failure, with the first reason
@@ -91,6 +104,7 @@ function wake() {
 function title(job) {
   const op = OP[job.op] || OP.copy;
   const n = job.info.sources.length;
+  if (job.info.again) return t("{op}: nuovo tentativo su {n}", { op: t(op.noun), n: count(job.info.again, "elemento", "elementi", int) });
   if (job.op === "upload") return t("{op} di {n}", { op: t(op.noun), n: count(job.progress.files_total || n, "file", "file", int) });
   if (n === 1) return t("{op} di «{x}»", { op: t(op.noun), x: baseName(job.info.sources[0]) });
   return t("{op} di {n}", { op: t(op.noun), n: count(n, "elemento", "elementi", int) });
@@ -99,7 +113,8 @@ function title(job) {
 function route(job) {
   // a remote path reads as the server's own address
   const show = (p) => (p && app?.displayPath ? app.displayPath(p) : p);
-  const from = job.info.sources.length ? show(parentOf(job.info.sources[0])) : "";
+  const first = job.info.sources.length ? parentOf(job.info.sources[0]) : "";
+  const from = job.info.sources.some((s) => parentOf(s) !== first) ? t("più cartelle") : show(first);
   if (job.op === "delete") return { from, to: job.info.permanent ? t("eliminazione definitiva") : t("Cestino") };
   if (job.op === "upload") return { from: t("questo computer"), to: show(job.info.dest) };
   if (job.op === "extract" || job.op === "sync") return { from: show(job.info.sources[0]), to: show(job.info.dest) };
@@ -142,7 +157,8 @@ export function stats(job) {
     const dt = (last[0] - s[k][0]) / 1000;
     return dt > 0 ? Math.max(0, (work(last) - work(s[k])) / dt) : 0;
   };
-  const now = job.state === "running" ? windowSpeed(2500) : 0;
+  const still = stillFor(job);
+  const now = job.state === "running" && still < STILL_MS ? windowSpeed(2500) : 0;
   const smooth = windowSpeed(10000);
   const avg = elapsed > 500 ? ((doneWork - (byBytes ? p.bytes_free || 0 : 0)) / elapsed) * 1000 : 0;
   let peak = 0;
@@ -154,9 +170,68 @@ export function stats(job) {
   }
   const rate = smooth || avg;
   const remaining = Math.max(0, totalWork - doneWork);
-  const eta = job.state === "running" && rate > 0 && !p.scanning ? (remaining / rate) * 1000 : null;
-  return { pct, now, avg, peak, eta, elapsed, byBytes, verify, totalWork, doneWork };
+  const eta = job.state === "running" && rate > 0 && !p.scanning && still < STILL_MS ? (remaining / rate) * 1000 : null;
+  return { pct, now, avg, peak, eta, elapsed, byBytes, verify, totalWork, doneWork, still };
 }
+
+/** How long (ms) a running copy has moved nothing; 0 where that means nothing: a count, the last writes. */
+function stillFor(job) {
+  const p = job.progress;
+  const s = job.samples;
+  if (job.state !== "running" || job.source === "local" || job._sampleAge === undefined || p.scanning || p.step || !p.bytes_total || job.op === "delete" || !s.length) return 0;
+  let k = s.length - 1;
+  const same = (a, b) => a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
+  // not past a pause: it moved nothing because it was asked to
+  while (k > 0 && same(s[k], s[k - 1]) && s[k][0] - s[k - 1][0] < 2500) k--;
+  return s[s.length - 1][0] - s[k][0] + job._sampleAge + (Date.now() - job._polledAt);
+}
+
+/** What a job works on, in short: "Film", "Film + 3". */
+function itemsOf(job) {
+  const [first, ...rest] = job.info.sources;
+  return first ? baseName(first) + (rest.length ? ` + ${int(rest.length)}` : "") : title(job);
+}
+
+/** What the job is doing, in words, and what comes after. */
+function phaseText(job, st) {
+  const p = job.progress;
+  if (job.state === "queued") {
+    const w = job.waits;
+    const other = w?.id != null && jobs.get(w.id);
+    if (other) return [t(w.files ? "In attesa di «{x}», che usa gli stessi file" : "In attesa di «{x}», che usa lo stesso disco o server", { x: itemsOf(other) }), ""];
+    return [w?.files ? t("In attesa di un trasferimento che usa gli stessi file") : t("In attesa che finisca un altro trasferimento"), ""];
+  }
+  if (job.state === "paused") return [t("In pausa"), ""];
+  if (job.state === "conflict") return [t("In attesa di una tua scelta"), ""];
+  if (job.state !== "running") return ["", ""];
+  if (p.scanning) return [t("Conteggio di file e cartelle…"), ""];
+  if (p.step === "flush") return [t("Attesa delle ultime scritture sul disco"), ""];
+  const next = job.op === "move" && p.method === "copy"
+    ? st.verify ? t("Di ogni file: copia, verifica, poi via l'originale") : t("Di ogni file: copia, poi via l'originale")
+    : "";
+  if (p.phase === "verify") return [t("Rilettura della copia: è uguale all'originale?"), next];
+  if (job.op === "delete") return [p.method === "recycle" ? t("Spostamento nel Cestino") : t("Eliminazione definitiva"), ""];
+  if (job.op === "upload") return [t("Invio al NAS"), ""];
+  if (job.op === "compress") return [t("Compressione nell'archivio"), ""];
+  if (job.op === "extract") return [t("Estrazione dall'archivio"), ""];
+  if (p.method === "rename") return [t("Spostamento sul posto: nessun dato da copiare"), ""];
+  if (p.method === "clone") return [t("Copia immediata nello stesso volume: nessun dato da copiare"), ""];
+  return [t("Copia nella destinazione"), next];
+}
+
+/** What slows the job down or may stop it: [text, is a warning]. */
+function notices(job, st) {
+  const p = job.progress;
+  if (finished(job)) return [];
+  const out = [];
+  if (p.short) out.push([t("Lo spazio può non bastare: servono ancora {a}, liberi {b}", { a: size(p.short[0]), b: size(p.short[1]) }), true]);
+  if (st.still >= STALL_MS) out.push([t("Nessun dato da {d}: l'origine o la destinazione non risponde", { d: duration(st.still) }), true]);
+  if (job.limit && job.state === "running" && st.byBytes && st.now >= job.limit * 0.85) out.push([t("Rallentato dal limite che hai scelto: {s}", { s: speed(job.limit) }), false]);
+  return out;
+}
+
+/** Whether "Try again" has something to do: all of a job cut short, or what failed. */
+const canRetry = (job) => job.source !== "local" && finished(job) && job.msg !== "need_password" && (job.interrupted || job.state === "failed" || job.again > 0);
 
 function merge(update) {
   const old = jobs.get(update.id);
@@ -208,8 +283,9 @@ async function pollNow() {
     pollErrors = 0;
     since = data.now || since;
     const ids = new Set();
-    for (const j of data.jobs) {
+    for (const [order, j] of data.jobs.entries()) {
       ids.add(j.id);
+      j._order = order;
       const job = merge(j);
       const newest = job.samples[job.samples.length - 1];
       job._sampleAge = data.now && job.started && newest ? data.now - job.started - newest[0] : undefined;
@@ -411,6 +487,7 @@ async function retryAndOpen(old, extra = {}) {
   if (res?.error) return toast(res.error, { kind: "error" });
   nudgeTray();
   since = 0;
+  if (res?.id != null) became.set(old.id, res.id);
   await poll();
   if (res?.id != null) openDialog(res.id);
 }
@@ -557,6 +634,31 @@ export function openDialog(id) {
   schedule(100);
 }
 
+/** The jobs waiting on the NAS, in the order they will start. */
+function queued() {
+  return [...jobs.values()].filter((j) => j.state === "queued" && j.source !== "local").sort((a, b) => (a._order || 0) - (b._order || 0));
+}
+
+/** The errors as a text to read or a table (CSV), saved by the browser. */
+function saveErrors(job, format) {
+  const errs = job.errors || [];
+  const more = (job.progress.errors || 0) - errs.length;
+  const rest = more > 0 ? t("e altri {n} errori", { n: int(more) }) : "";
+  let text;
+  if (format === "csv") {
+    // a name that starts like a formula must not become one in a spreadsheet
+    const cell = (s) => `"${String(s).replace(/^[=+\-@\t]/, "'$&").replace(/"/g, '""')}"`;
+    text = "\ufeff" + [[t("Percorso"), t("Errore|colonna")], ...errs.map((e) => [e.path, e.msg]), ...(rest ? [[rest, ""]] : [])].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
+  } else {
+    text = [title(job), "", ...errs.map((e) => `${e.path}\n    ${e.msg}`), ...(rest ? [rest] : [])].join("\n") + "\n";
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: format === "csv" ? "text/csv" : "text/plain" }));
+  a.download = `synofile-${t("errori|file")}-${new Date().toISOString().slice(0, 10)}.${format}`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
 class JobDialog {
   constructor(job) {
     this.axis = "progress";
@@ -568,25 +670,30 @@ class JobDialog {
     this.dlg = h(`<dialog class="dlg xfer" tabindex="-1" aria-labelledby="${ttlId}">
       <div class="xf-head"><div class="op">${svg(op.icon)}</div>
         <div class="tt"><h2><span class="ttl" id="${ttlId}"></span><span class="chip"></span></h2>
-          <div class="route"><span class="from"></span>${svg("forward")}<span class="to"></span></div></div>
+</div>
         <button class="icon-btn b-min" title="${t("Riduci (continua in background)")}">${svg("minimize")}</button>
       </div>
       <div class="xf-body">
+        <div class="xf-route"><span class="k">${t("Da")}</span><span class="from"></span><span class="k">${t("A|verso")}</span><span class="to"></span></div>
         <div class="xf-steps"></div>
         <div class="xf-pct">
-          <div class="big"><span class="pct">0</span><small>%</small></div>
+          <div class="big"><span class="pct">0</span><small>%</small></div><div class="left-time"></div>
           <div class="side"><div class="bytes"></div><div class="files"></div></div>
         </div>
         <div class="pbar big main glide" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="${ttlId}"><div class="fill"></div><div class="verify"></div></div>
         <div class="xf-substate" role="status"><span class="sub-l"></span><span class="sub-r"></span></div>
+        <div class="xf-notices" role="status" hidden></div>
         <div class="xf-chart"><canvas role="img" aria-label="${t("Velocità")}"></canvas>
           <div class="legend"><span><i style="background:var(--accent)"></i>${t("velocità")}</span><span><i style="background:var(--muted)"></i>${t("media")}</span><button type="button" class="axis-toggle"></button></div>
         </div>
         <div class="xf-stats"></div>
         <div class="xf-current"></div>
         <div class="xf-conflict" hidden></div>
-        <details class="xf-errors" hidden><summary></summary><ul></ul></details>
-        <details class="xf-queue" hidden><summary></summary><ul></ul></details>
+        <label class="check xf-skip" hidden><input type="checkbox"> ${t("Salta i nomi già presenti senza chiedere")}</label>
+        <details class="xf-files" hidden><summary></summary><div class="list" tabindex="0"><div class="all"></div></div></details>
+        <details class="xf-errors" hidden><summary></summary><ul></ul>
+          <div class="save"><span>${t("Salva l'elenco:")}</span><button type="button" class="btn ghost" data-f="txt">TXT</button><button type="button" class="btn ghost" data-f="csv">CSV</button></div></details>
+        <details class="xf-queue" hidden><summary></summary><ul></ul><div class="save"><button type="button" class="btn ghost b-empty">${t("Annulla tutti quelli in coda")}</button></div></details>
         <div class="xf-summary" role="status" hidden></div>
       </div>
       <div class="xf-foot">
@@ -632,7 +739,32 @@ class JobDialog {
     $(".xf-queue ul", this.dlg).onclick = (e) => {
       const b = e.target.closest("button[data-a]");
       const other = b && jobs.get(+b.dataset.id);
-      if (other) control(other, b.dataset.a);
+      if (!other) return;
+      if (b.dataset.a === "up") control(other, "move", { before: +b.closest("li").previousElementSibling.dataset.id });
+      else control(other, b.dataset.a);
+    };
+    this.dragQueue($(".xf-queue ul", this.dlg));
+    $(".b-empty", this.dlg).onclick = async () => {
+      // from the last: none starts because the one before it went
+      for (const j of queued().reverse()) if (j.id !== this.job.id) await control(j, "cancel");
+    };
+    $(".xf-errors .save", this.dlg).onclick = (e) => e.target.dataset.f && saveErrors(this.job, e.target.dataset.f);
+    const skip = $(".xf-skip input", this.dlg);
+    skip.onchange = async () => {
+      if (!(await control(this.job, "policy", { policy: skip.checked ? "skip" : "ask" }))) skip.checked = !skip.checked;
+    };
+    // the files one by one, asked for only while the list is open
+    this.rows = [];
+    this.rowsRev = 0;
+    this.follow = true;
+    const list = $(".xf-files .list", this.dlg);
+    $(".xf-files", this.dlg).ontoggle = () => this.loadRows();
+    list.onscroll = () => this.drawRows();
+    for (const ev of ["wheel", "pointerdown", "keydown"]) list.addEventListener(ev, () => (this.follow = false), { passive: true });
+    list.onclick = (e) => {
+      const b = e.target.closest("button[data-i]");
+      const r = b && this.rows[+b.dataset.i];
+      if (r) control(this.job, "skip", { row: +b.dataset.i, skip: !r.out });
     };
     $(".axis-toggle", this.dlg).onclick = () => {
       this.axis = this.axis === "progress" ? "time" : "progress";
@@ -816,7 +948,7 @@ class JobDialog {
     const op = OP[job.op] || OP.copy;
     const r = route(job);
     const state = shownState(job);
-    $(".ttl", d).textContent = finished(job) ? (state === "done" ? doneLabel(job, op) : title(job)) : t(op.running);
+    $(".ttl", d).textContent = finished(job) ? (state === "done" ? doneLabel(job, op) : title(job)) : job.state === "queued" ? title(job) : t(op.running);
     $(".ttl", d).title = title(job);
     const chip = $(".chip", d);
     chip.className = "chip " + state;
@@ -861,23 +993,28 @@ class JobDialog {
     bar.className = "pbar big main glide " + barClass(job);
     bar.setAttribute("aria-valuenow", String(Math.round(st.pct * 100)));
 
-    const subL = job.state === "queued" ? t("In attesa che finisca un altro trasferimento") : job.state === "paused" ? t("In pausa") : job.state === "conflict" ? t("In attesa di una tua scelta") : p.scanning ? t("Conteggio di file e cartelle…") : "";
-    $(".sub-l", d).textContent = subL;
-    const notes = [];
+    const [doing, next] = phaseText(job, st);
+    $(".sub-l", d).textContent = doing;
+    const notes = next ? [next] : [];
     if (st.verify && st.byBytes) notes.push(t("verificati {a} di {b}", { a: size(p.verify_bytes), b: size(p.bytes_total - (p.verify_skip || 0)) }));
     if (p.instant) notes.push(t("{n} senza copiare dati (reflink o rinomina)", { n: int(p.instant) }));
     if (p.skipped) notes.push(t("{n} saltati", { n: int(p.skipped) }));
     $(".sub-r", d).textContent = notes.join(" · ");
 
+    const warn = notices(job, st);
+    $(".xf-notices", d).hidden = !warn.length;
+    setHTML($(".xf-notices", d), warn.map(([text, bad]) => `<div class="${bad ? "bad" : ""}">${svg(bad ? "alert" : "info")}<span>${esc(text)}</span></div>`).join(""));
+
+    // past a day the time alone would not say which one
+    $(".left-time", d).textContent = finished(job) ? "" : st.eta == null ? (p.scanning && job.state === "running" ? t("calcolo…") : "")
+      : st.eta < 20 * 3600e3 ? t("ancora {d} circa · fine alle {h}", { d: duration(st.eta), h: clock(Date.now() + st.eta) }) : t("ancora {d} circa", { d: duration(st.eta) });
+
     // stats
-    const end = st.eta != null ? Date.now() + st.eta : null;
     const cells = [
       [t("Velocità"), job.state !== "running" ? "—" : st.byBytes ? speed(st.now) : t("{n}/s", { n: decimal(st.now) }), true],
       [t("Media"), st.byBytes ? speed(st.avg) : "—"],
       [t("Picco"), st.byBytes ? speed(st.peak) : "—"],
       [t("Trascorso"), duration(st.elapsed)],
-      [t("Rimanente"), finished(job) ? "—" : st.eta != null ? "~ " + duration(st.eta) : p.scanning ? t("calcolo…") : "—", true],
-      [t("Fine prevista"), end ? clock(end) : finished(job) && job.finished ? clock(job.finished) : "—"],
     ];
     setHTML($(".xf-stats", d), cells.map(([k, v, hl]) => `<div class="stat ${hl ? "hl" : ""}"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join(""));
 
@@ -894,7 +1031,11 @@ class JobDialog {
       this.renderConflict(job);
       this.renderErrors(job);
       this.renderQueue(job);
+      this.loadRows();
     }
+    const asks = !finished(job) && job.source !== "local" && (job.op === "copy" || job.op === "move");
+    $(".xf-skip", d).hidden = !asks;
+    if (asks && document.activeElement !== $(".xf-skip input", d)) $(".xf-skip input", d).checked = job.policy === "skip";
 
     // the end
     const sum = $(".xf-summary", d);
@@ -936,9 +1077,12 @@ class JobDialog {
     setHTML($(".b-pause", d), job.state === "paused" ? `${svg("play")} ${t("Riprendi")}` : `${svg("pause")} ${t("Pausa")}`);
     $(".b-cancel", d).hidden = finished(job);
     $(".b-start", d).hidden = job.state !== "queued" || job.source === "local";
+    $(".b-start", d).disabled = !!job.waits?.files;
     $(".b-close", d).hidden = !finished(job);
     $(".b-open", d).hidden = !finished(job) || !job.info.dest;
-    $(".b-retry", d).hidden = !job.interrupted;
+    $(".b-retry", d).hidden = !canRetry(job);
+    const part = job.again > 0 && job.state === "done";
+    setHTML($(".b-retry", d), `${svg("refresh")} ${part ? t("Riprova i non riusciti ({n})", { n: int(job.again) }) : t("Riprova")}`);
     // no speed limit for uploads from this computer: the browser sends as fast as it can
     const noLimit = job.op === "delete" || job.source === "local";
     $(".xf-foot .left", d).style.visibility = finished(job) ? "hidden" : "visible";
@@ -1005,19 +1149,108 @@ class JobDialog {
     $("ul", box).innerHTML = errs.map((e) => `<li><span title="${esc(e.path)}">${esc(e.path)}</span><span>${esc(e.msg)}</span></li>`).join("");
   }
 
-  /** The other transfers waiting their turn, folded away until asked for. */
+  /** The transfers waiting their turn, in order: dragged, or moved up by the arrow. */
   renderQueue(job) {
     const box = $(".xf-queue", this.dlg);
-    const waiting = [...jobs.values()].filter((j) => j.id !== job.id && j.state === "queued").sort((a, b) => (a.created || 0) - (b.created || 0) || a.id - b.id);
-    box.hidden = !waiting.length;
-    if (!waiting.length) return;
-    $("summary", box).textContent = count(waiting.length, "trasferimento in coda", "trasferimenti in coda", int);
-    setHTML($("ul", box), waiting.map((j) => {
+    const list = queued();
+    const others = list.filter((j) => j.id !== job.id).length;
+    box.hidden = !others;
+    if (!others || this.dragged != null) return;
+    $("summary", box).textContent = count(others, "trasferimento in coda", "trasferimenti in coda", int);
+    setHTML($("ul", box), list.map((j, i) => {
       const r = route(j);
       const op = OP[j.op] || OP.copy;
-      const start = j.source === "local" ? "" : `<button type="button" class="icon-btn" data-a="start" data-id="${j.id}" title="${t("Avvia ora")}" aria-label="${t("Avvia ora")}">${svg("play")}</button>`;
-      return `<li>${svg(op.icon)}<div class="tt"><b>${esc(title(j))}</b><small>${esc(r.from)} → ${esc(r.to || "")}</small></div>${start}<button type="button" class="icon-btn" data-a="cancel" data-id="${j.id}" title="${t("Annulla")}" aria-label="${t("Annulla")}">${svg("stop")}</button></li>`;
+      const b = (a, icon, label, off) => `<button type="button" class="icon-btn" data-a="${a}" data-id="${j.id}" title="${label}" aria-label="${label}" ${off ? "disabled" : ""}>${svg(icon)}</button>`;
+      return `<li draggable="true" data-id="${j.id}" class="${j.id === job.id ? "me" : ""}" title="${esc(phaseText(j)[0])}">${svg(op.icon)}<div class="tt"><b>${esc(title(j))}</b><small>${esc(r.from)} → ${esc(r.to || "")}</small></div>
+        ${b("up", "up", t("Prima nella coda"), !i)}${b("start", "play", t("Avvia ora"), j.waits?.files)}${b("cancel", "stop", t("Annulla"))}</li>`;
     }).join(""));
+  }
+
+  dragQueue(ul) {
+    const clear = () => ul.querySelectorAll(".before, .after").forEach((x) => x.classList.remove("before", "after"));
+    const place = (e) => {
+      const li = e.target.closest("li");
+      if (!li || this.dragged == null) return null;
+      const r = li.getBoundingClientRect();
+      const after = e.clientY > r.top + r.height / 2;
+      return { li, after, before: after ? li.nextElementSibling : li };
+    };
+    ul.addEventListener("dragstart", (e) => {
+      this.dragged = +e.target.closest("li").dataset.id;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("application/x-synofile-job", String(this.dragged));
+    });
+    ul.addEventListener("dragover", (e) => {
+      const p = place(e);
+      if (!p) return;
+      e.preventDefault();
+      clear();
+      p.li.classList.add(p.after ? "after" : "before");
+    });
+    ul.addEventListener("drop", (e) => {
+      const p = place(e);
+      if (!p) return;
+      e.preventDefault();
+      const id = this.dragged;
+      const before = p.before ? +p.before.dataset.id : null;
+      if (before !== id) control(jobs.get(id), "move", { before });
+    });
+    ul.addEventListener("dragend", () => {
+      this.dragged = null;
+      clear();
+    });
+  }
+
+  /** Asks for the rows of the list that changed; nothing while it is closed. */
+  async loadRows() {
+    const job = this.job;
+    const box = $(".xf-files", this.dlg);
+    box.hidden = !job.rows;
+    if (!job.rows) return;
+    $("summary", box).textContent = count(job.rows + job.rows_more, "file nell'elenco", "file nell'elenco", int);
+    if (!box.open || this.asking) return;
+    if (job.rows_rev !== this.rowsRev) {
+      this.asking = true;
+      try {
+        const got = await api.jobFiles(job.id, this.rowsRev);
+        for (const [i, path, bytes, state, msg, out] of got.rows || []) {
+          this.rows[i] = { path, bytes, state, msg, out };
+          if (state === "running") this.at = i;
+        }
+        this.rowsRev = got.rev ?? this.rowsRev;
+        this.rowsMore = got.more || 0;
+      } catch {
+        // the next poll asks again
+      }
+      this.asking = false;
+    }
+    if (this.dlg.open) this.drawRows(true);
+  }
+
+  /** Only the rows in view are in the page: a list may hold thousands. */
+  drawRows(fresh = false) {
+    const list = $(".xf-files .list", this.dlg);
+    const all = $(".all", list);
+    const n = this.rows.length;
+    const height = n * ROW_H + (this.rowsMore ? ROW_H : 0);
+    all.style.height = height + "px";
+    if (fresh && this.follow && this.at !== undefined && active(this.job)) list.scrollTop = Math.max(0, this.at * ROW_H - list.clientHeight / 2);
+    const from = Math.max(0, Math.floor(list.scrollTop / ROW_H) - 4);
+    const to = Math.min(n, Math.ceil((list.scrollTop + list.clientHeight) / ROW_H) + 4);
+    const over = finished(this.job);
+    let html = "";
+    for (let i = from; i < to; i++) {
+      const r = this.rows[i];
+      if (!r) continue;
+      const idle = r.state === "waiting" || (over && r.state === "running");
+      const cls = idle ? (r.out ? "out" : "waiting") : r.state;
+      const word = cls === "failed" ? r.msg : cls === "exists" ? t("c'era già") : cls === "skipped" || cls === "out" ? t("saltato") : idle && over ? t("non copiato") : r.bytes ? size(r.bytes) : "";
+      const mark = cls === "done" ? "check" : cls === "failed" ? "alert" : cls === "running" ? "play" : "";
+      const b = idle && !over ? `<button type="button" class="icon-btn" data-i="${i}" title="${r.out ? t("Rimetti") : t("Salta questo file")}" aria-label="${r.out ? t("Rimetti") : t("Salta questo file")}">${svg(r.out ? "undo" : "x")}</button>` : over ? "" : `<span class="gap"></span>`;
+      html += `<div class="r ${cls}" style="top:${i * ROW_H}px"><span class="m">${mark ? svg(mark) : ""}</span><span class="p" title="${esc(r.path)}">${esc(r.path)}</span><span class="w" title="${esc(word)}">${esc(word)}</span>${b}</div>`;
+    }
+    if (this.rowsMore && to === n) html += `<div class="r waiting" style="top:${n * ROW_H}px"><span class="m"></span><span class="p">${esc(t("e altri {n} file", { n: int(this.rowsMore) }))}</span></div>`;
+    setHTML(all, html);
   }
 
   /** The speed chart: throughput against progress (or time), with the average. */

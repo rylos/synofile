@@ -119,5 +119,8 @@
  "troppi trasferimenti in attesa: lasciane finire qualcuno prima": "te veel overdrachten wachten: laat er eerst een paar klaar zijn",
  "un collegamento a una cartella non si segue: copia o sposta la cartella a cui porta": "een koppeling naar een map wordt niet gevolgd: kopieer of verplaats de map waarnaar ze leidt",
  "espressione regolare non valida": "ongeldige reguliere expressie",
- "non dentro un archivio": "niet in een archief"
+ "non dentro un archivio": "niet in een archief",
+ "aspetta un trasferimento che sta usando gli stessi file": "wacht op een overdracht die dezelfde bestanden gebruikt",
+ "l'originale e la copia non sono più uguali: l'originale resta dov'è": "het origineel en de kopie zijn niet meer gelijk: het origineel blijft staan",
+ "i trasferimenti che usano gli stessi file restano nel loro ordine": "overdrachten die dezelfde bestanden gebruiken behouden hun volgorde"
 }

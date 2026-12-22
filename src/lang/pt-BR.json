@@ -119,5 +119,8 @@
  "troppi trasferimenti in attesa: lasciane finire qualcuno prima": "muitas transferências em espera: deixe algumas terminarem primeiro",
  "un collegamento a una cartella non si segue: copia o sposta la cartella a cui porta": "um link para uma pasta não é seguido: copie ou mova a pasta para onde ele leva",
  "espressione regolare non valida": "expressão regular inválida",
- "non dentro un archivio": "não dentro de um arquivo compactado"
+ "non dentro un archivio": "não dentro de um arquivo compactado",
+ "aspetta un trasferimento che sta usando gli stessi file": "aguarda uma transferência que está usando os mesmos arquivos",
+ "l'originale e la copia non sono più uguali: l'originale resta dov'è": "o original e a cópia não são mais iguais: o original fica onde está",
+ "i trasferimenti che usano gli stessi file restano nel loro ordine": "as transferências que usam os mesmos arquivos mantêm a sua ordem"
 }

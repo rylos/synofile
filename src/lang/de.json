@@ -119,5 +119,8 @@
  "troppi trasferimenti in attesa: lasciane finire qualcuno prima": "zu viele Übertragungen warten: erst einige abschließen lassen",
  "un collegamento a una cartella non si segue: copia o sposta la cartella a cui porta": "einem Link auf einen Ordner wird nicht gefolgt: den Ordner kopieren oder verschieben, auf den er zeigt",
  "espressione regolare non valida": "ungültiger regulärer Ausdruck",
- "non dentro un archivio": "nicht in einem Archiv"
+ "non dentro un archivio": "nicht in einem Archiv",
+ "aspetta un trasferimento che sta usando gli stessi file": "wartet auf eine Übertragung, die dieselben Dateien verwendet",
+ "l'originale e la copia non sono più uguali: l'originale resta dov'è": "Original und Kopie sind nicht mehr gleich: das Original bleibt, wo es ist",
+ "i trasferimenti che usano gli stessi file restano nel loro ordine": "Übertragungen mit denselben Dateien behalten ihre Reihenfolge"
 }

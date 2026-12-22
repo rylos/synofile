@@ -766,6 +766,9 @@ img[data-heic]:not([src]) { display: none; }
 
 /* ---------- transfers: the detailed dialog ---------- */
 dialog.xfer { max-width: min(96vw, 520px); }
+/* in a low window the middle scrolls: Pause and Cancel stay in sight */
+dialog.xfer[open] { display: flex; flex-direction: column; max-height: calc(100vh - 24px); overflow: hidden; }
+.xf-head, .xf-foot { flex: none; }
 .xf-head { display: flex; align-items: center; gap: 9px; padding: 10px 12px 0; }
 .xf-head .op { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: linear-gradient(135deg, var(--accent-soft), rgba(139,124,246,.18)); color: var(--accent); flex: none; }
 .xf-head .op svg { width: 14px; height: 14px; }
@@ -773,10 +776,10 @@ dialog.xfer { max-width: min(96vw, 520px); }
 .xf-head .tt h2 { margin: 0; font-size: 1em; display: flex; align-items: center; gap: 8px; }
 .xf-head .tt h2 .ttl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .xf-head .tt h2 .chip { flex: none; }
-.xf-head .tt .route { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 1px; }
-.xf-head .tt .route span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: .95em; }
-.xf-head .tt .route svg { width: 13px; height: 13px; flex: none; color: var(--faint); }
-.xf-body { padding: 4px 12px 0; }
+.xf-body { padding: 4px 12px 0; overflow-y: auto; min-height: 0; }
+.xf-route { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 8px; font-size: 12px; margin: 0 0 7px; }
+.xf-route .k { color: var(--faint); }
+.xf-route .from, .xf-route .to { font-family: var(--mono); font-size: .95em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .xf-steps { display: flex; align-items: center; gap: 5px; margin: 2px 0 6px; font-size: 10.5px; color: var(--faint); }
 .xf-steps .st { display: flex; align-items: center; gap: 6px; }
@@ -793,7 +796,8 @@ dialog.xfer { max-width: min(96vw, 520px); }
 .xf-pct { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
 .xf-pct .big { font-size: 22px; font-weight: 700; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .xf-pct .big small { font-size: 12px; color: var(--muted); font-weight: 600; margin-left: 2px; }
-.xf-pct .side { text-align: right; font-variant-numeric: tabular-nums; }
+.xf-pct .left-time { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.xf-pct .side { text-align: right; flex: none; font-variant-numeric: tabular-nums; }
 .xf-pct .side .bytes { font-size: 12.5px; font-weight: 600; }
 .xf-pct .side .bytes span { color: var(--muted); font-weight: 400; }
 .xf-pct .side .files { color: var(--muted); font-size: 11px; }
@@ -811,7 +815,7 @@ dialog.xfer { max-width: min(96vw, 520px); }
 .xf-chart .axis-toggle { pointer-events: auto; cursor: pointer; text-decoration: underline dotted; background: none; border: 0; padding: 0; font: inherit; color: inherit; }
 .xf-chart .legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
 
-.xf-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.xf-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .stat { padding: 3px 7px; border-radius: 7px; background: var(--surface-2); border: 1px solid var(--border); min-width: 0; }
 .stat .k { font-size: 9px; color: var(--faint); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
 .stat .v { font-size: 12.5px; font-weight: 650; margin-top: 0; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -842,6 +846,39 @@ dialog.xfer { max-width: min(96vw, 520px); }
 .xf-errors li span:first-child { flex: 1; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .xf-errors li span:last-child { color: var(--crit); white-space: nowrap; }
 
+.xf-notices { display: grid; gap: 4px; margin: 6px 0; font-size: 12px; }
+.xf-notices[hidden] { display: none; }
+.xf-notices div { display: flex; align-items: center; gap: 7px; padding: 4px 9px; border-radius: 7px; background: var(--surface-2); color: var(--muted); }
+.xf-notices div.bad { background: var(--warn-soft); color: var(--warn); }
+.xf-notices svg { width: 14px; height: 14px; flex: none; }
+.xf-skip { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.xf-skip[hidden] { display: none; }
+.xf-files { margin-top: 8px; border: 1px solid var(--border); border-radius: 9px; }
+.xf-files summary { cursor: pointer; padding: 8px 12px; color: var(--muted); font-weight: 600; font-size: 12.5px; }
+.xf-files .list { max-height: 168px; overflow-y: auto; border-top: 1px solid var(--border); outline-offset: -2px; }
+.xf-files .all { position: relative; }
+.xf-files .r { position: absolute; left: 0; right: 0; height: 24px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; font-size: 11.5px; }
+.xf-files .m { width: 13px; flex: none; display: grid; }
+.xf-files .m svg { width: 13px; height: 13px; }
+.xf-files .p { flex: 1; min-width: 0; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr; }
+.xf-files .w { flex: none; max-width: 45%; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.xf-files .icon-btn { width: 20px; height: 20px; flex: none; }
+.xf-files .gap { width: 20px; flex: none; }
+.xf-files .icon-btn svg { width: 12px; height: 12px; }
+.xf-files .waiting .p { color: var(--muted); }
+.xf-files .running { background: var(--accent-soft); }
+.xf-files .running .m { color: var(--accent); }
+.xf-files .done .m { color: var(--ok); }
+.xf-files .failed .m, .xf-files .failed .w { color: var(--crit); }
+.xf-files .skipped .p, .xf-files .exists .p { color: var(--faint); }
+.xf-files .out .p { color: var(--faint); text-decoration: line-through; }
+.xf-errors .save, .xf-queue .save { display: flex; align-items: center; gap: 6px; padding: 4px 12px 8px; font-size: 12px; color: var(--muted); }
+.xf-errors .save .btn, .xf-queue .save .btn { padding: 2px 8px; font-size: 12px; }
+.xf-queue li { cursor: grab; }
+.xf-queue li.me b { color: var(--accent); }
+.xf-queue li.before { box-shadow: 0 -2px 0 var(--accent); }
+.xf-queue li.after { box-shadow: 0 2px 0 var(--accent); }
+.xf-queue li button:disabled { opacity: .3; }
 .xf-queue { margin-top: 8px; border: 1px solid var(--border); border-radius: 9px; }
 .xf-queue summary { cursor: pointer; padding: 8px 12px; color: var(--muted); font-weight: 600; font-size: 12.5px; }
 .xf-queue ul { list-style: none; margin: 0; padding: 0 8px 6px 12px; max-height: 168px; overflow: auto; font-size: 12px; }
@@ -859,7 +896,7 @@ dialog.xfer { max-width: min(96vw, 520px); }
 .xf-summary div { color: var(--text); }
 .xf-summary b { display: block; }
 
-.xf-foot { display: flex; align-items: center; gap: 6px; padding: 8px 12px 10px; }
+.xf-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; padding: 8px 12px 10px; }
 .xf-foot .btn { padding: 4px 10px; font-size: 12.5px; }
 .xf-foot .left { margin-right: auto; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .xf-foot .lim { display: flex; align-items: center; gap: 6px; }

@@ -8,6 +8,7 @@
 //! as a reflink clone, which shares the data and takes no time; moves are
 //! renames whenever source and destination are the same subvolume.
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, BufRead, Read, Write};
@@ -18,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use super::protocol::{Command, ConflictInfo, Event, Op, Policy, Progress, RecycleRoot, Side, Spec, Status};
+use super::protocol::{Command, ConflictInfo, Event, FileState, Op, Pair, Policy, Progress, RecycleRoot, RowChange, Seen, Side, Spec, Status};
 use crate::fsops::{describe, rename_noreplace};
 
 #[path = "remote_jobs.rs"]
@@ -31,6 +32,11 @@ const PART_TAG: &str = "synofile-part";
 /// FICLONE, _IOW(0x94, 9, int): same as BTRFS_IOC_CLONE, in every kernel DSM ships.
 const FICLONE: libc::c_ulong = 0x4004_9409;
 
+/// The list of the files keeps this many; of the others only the number.
+const MAX_ROWS: usize = 20_000;
+/// How often the room left on the volume is looked at.
+const ROOM_EVERY: Duration = Duration::from_secs(5);
+
 #[derive(Default)]
 struct Control {
     paused: bool,
@@ -38,6 +44,9 @@ struct Control {
     limit: u64,
     answer: Option<(u64, Policy, bool)>,
     limit_changed: bool,
+    policy: Option<Policy>,
+    /// rows of the list the user took out
+    out: HashSet<u32>,
 }
 
 struct Shared {
@@ -80,6 +89,10 @@ pub fn run() -> std::process::ExitCode {
                     s.limit_changed = true;
                 }
                 Command::Answer { id, action, all } => s.answer = Some((id, action, all)),
+                Command::Policy { policy } => s.policy = Some(policy),
+                Command::Skip { i, skip } => {
+                    if skip { s.out.insert(i) } else { s.out.remove(&i) };
+                }
             }
             reader.wake.notify_all();
         }
@@ -114,6 +127,67 @@ fn emit(event: &Event) {
     let _ = out.flush();
 }
 
+/// The files of a copy or a move, in the order they are copied, and what each
+/// has come to. Changes are gathered and sent with the progress.
+#[derive(Default)]
+struct Files {
+    paths: Vec<PathBuf>,
+    index: HashMap<PathBuf, u32>,
+    /// the row a folder's files start from: they follow one another
+    dirs: HashMap<PathBuf, u32>,
+    settled: Vec<bool>,
+    more: u64,
+    new: Vec<(String, u64)>,
+    set: Vec<RowChange>,
+}
+
+impl Files {
+    fn add(&mut self, path: &Path, name: String, size: u64) {
+        if self.paths.len() >= MAX_ROWS {
+            self.more += 1;
+            return;
+        }
+        self.index.insert(path.to_path_buf(), self.paths.len() as u32);
+        self.paths.push(path.to_path_buf());
+        self.settled.push(false);
+        self.new.push((name, size));
+    }
+
+    fn add_dir(&mut self, path: &Path) {
+        if self.paths.len() < MAX_ROWS {
+            self.dirs.insert(path.to_path_buf(), self.paths.len() as u32);
+        }
+    }
+
+    fn set(&mut self, path: &Path, s: FileState, msg: &str) {
+        let Some(&i) = self.index.get(path) else { return };
+        self.settled[i as usize] = s != FileState::Running;
+        self.set.push(RowChange { i, s, msg: msg.to_string() });
+    }
+
+    /// The files under a folder that have not had their turn.
+    fn set_below(&mut self, dir: &Path, s: FileState, msg: &str) {
+        let Some(&start) = self.dirs.get(dir) else { return };
+        for i in start as usize..self.paths.len() {
+            if !self.paths[i].starts_with(dir) {
+                break;
+            }
+            if !self.settled[i] {
+                self.settled[i] = true;
+                self.set.push(RowChange { i: i as u32, s, msg: msg.to_string() });
+            }
+        }
+    }
+}
+
+/// The counters before an item, to tell afterwards what it has come to.
+#[derive(Clone, Copy)]
+struct Mark {
+    errors: u64,
+    skipped: u64,
+    again: u64,
+}
+
 struct Engine {
     spec: Spec,
     shared: Arc<Shared>,
@@ -129,6 +203,14 @@ struct Engine {
     fatal: Option<String>,
     /// folders this job made: on cancel the ones left empty go
     made_dirs: Vec<PathBuf>,
+    files: Files,
+    /// items sent to the daemon as worth another try
+    again: u64,
+    last_error: String,
+    /// where the item in hand was copied, and what its original was then, when
+    /// only the original is left to delete
+    kept: Option<(PathBuf, Seen)>,
+    room_seen: Instant,
 }
 
 impl Engine {
@@ -147,6 +229,11 @@ impl Engine {
             clone_works: None,
             fatal: None,
             made_dirs: Vec::new(),
+            files: Files::default(),
+            again: 0,
+            last_error: String::new(),
+            kept: None,
+            room_seen: Instant::now(),
         }
     }
 
@@ -157,6 +244,12 @@ impl Engine {
     fn emit_progress(&mut self, force: bool) {
         if force || self.last_emit.elapsed() >= EMIT_EVERY {
             self.last_emit = Instant::now();
+            if !self.files.new.is_empty() {
+                emit(&Event::Files { rows: std::mem::take(&mut self.files.new), more: self.files.more });
+            }
+            if !self.files.set.is_empty() {
+                emit(&Event::Rows { set: std::mem::take(&mut self.files.set) });
+            }
             emit(&Event::Progress(self.p.clone()));
         }
     }
@@ -167,7 +260,80 @@ impl Engine {
 
     fn error_msg(&mut self, path: &Path, msg: String) {
         self.p.errors += 1;
+        self.last_error.clone_from(&msg);
         emit(&Event::Error { path: self.display(path), msg });
+    }
+
+    /// Tells the daemon of an item that can be tried again on its own.
+    fn try_again(&mut self, src: &Path, dst: &Path, copied: Option<Seen>) {
+        // a name that is not UTF-8 cannot travel in the JSON
+        self.again += 1;
+        if src.to_str().is_some() && dst.to_str().is_some() {
+            emit(&Event::Again(Pair { src: src.to_path_buf(), dst: dst.to_path_buf(), copied }));
+        }
+    }
+
+    /// A deletion that failed: the item picked is the one to try again.
+    fn delete_failed(&mut self, path: &Path, last: &mut Option<PathBuf>) {
+        let Some(top) = self.spec.sources.iter().find(|s| path.starts_with(s)).cloned() else { return };
+        if last.as_ref() != Some(&top) {
+            self.try_again(&top, &top, None);
+            *last = Some(top);
+        }
+    }
+
+    /// Before an item of a copy: true when the user took it out of the list.
+    fn begin(&mut self, src: &Path) -> (Mark, bool) {
+        self.kept = None;
+        let mark = Mark { errors: self.p.errors, skipped: self.p.skipped, again: self.again };
+        let Some(&i) = self.files.index.get(src) else { return (mark, false) };
+        let out = self.shared.state.lock().unwrap().out.contains(&i);
+        self.files.set(src, if out { FileState::Skipped } else { FileState::Running }, "");
+        (mark, out)
+    }
+
+    /// Whether the user took out a file of this folder: it cannot be moved whole.
+    fn some_out(&self, dir: &Path) -> bool {
+        let s = self.shared.state.lock().unwrap();
+        s.out.iter().any(|&i| self.files.paths.get(i as usize).is_some_and(|p| p.starts_with(dir)))
+    }
+
+    /// After an item: its state in the list, and whether it can be tried
+    /// again. Of nested ones, the deepest that failed.
+    fn settle(&mut self, src: &Path, dst: &Path, mark: Mark) {
+        let failed = self.p.errors > mark.errors;
+        let msg = if failed { self.last_error.clone() } else { String::new() };
+        // one that failed is not among the skipped too
+        if failed && self.files.index.contains_key(src) {
+            self.p.skipped = mark.skipped;
+        }
+        let state = if failed {
+            FileState::Failed
+        } else if self.p.skipped > mark.skipped {
+            FileState::Exists
+        } else {
+            FileState::Done
+        };
+        if failed && self.again == mark.again {
+            match self.kept.take() {
+                Some((landed, seen)) => self.try_again(src, &landed, Some(seen)),
+                None => self.try_again(src, dst, None),
+            }
+        }
+        self.files.set(src, state, &msg);
+        self.files.set_below(src, state, &msg);
+    }
+
+    /// Now and then during a copy: whether what is left still fits. Another
+    /// program may be filling the volume.
+    fn watch_room(&mut self) {
+        if self.room_seen.elapsed() < ROOM_EVERY || self.p.method != "copy" || self.p.scanning {
+            return;
+        }
+        self.room_seen = Instant::now();
+        let Some(dest) = self.spec.dest.as_ref().filter(|d| !crate::remote::is_remote(d)) else { return };
+        let left = self.p.bytes_total.saturating_sub(self.p.bytes_done);
+        self.p.short = crate::fsops::space(dest).map(|(free, _)| (left, free)).filter(|(need, free)| need > free);
     }
 
     /// Between two chunks: honours pause, cancel and the speed limit, and
@@ -203,6 +369,7 @@ impl Engine {
             self.emit_progress(true);
         }
         self.throttle()?;
+        self.watch_room();
         self.emit_progress(false);
         Ok(())
     }
@@ -296,6 +463,14 @@ impl Engine {
         for d in dirs {
             clean(&d, false, &mut stack, &mut seen);
         }
+        // a second try wrote beside each of its items
+        let mut dirs: Vec<PathBuf> = self.spec.pairs.iter().filter_map(|p| p.dst.parent().map(Path::to_path_buf)).collect();
+        dirs.sort();
+        dirs.dedup();
+        for d in dirs {
+            clean(&d, false, &mut stack, &mut seen);
+        }
+        stack.extend(self.spec.pairs.iter().map(|p| p.dst.clone()).filter(|p| p.is_dir()));
         // and the folders it was copying, in full
         stack.extend(self.spec.members.iter().map(|m| dest.join(m)).filter(|p| p.is_dir()));
         while let Some(dir) = stack.pop() {
@@ -324,6 +499,9 @@ impl Engine {
             self.fatal = Some(t!("manca la destinazione", "no destination"));
             return Ok(());
         };
+        if !self.spec.pairs.is_empty() {
+            return self.second_try(&dest);
+        }
         let moving = self.spec.op == Op::Move;
         let sources = self.spec.sources.clone();
 
@@ -360,6 +538,8 @@ impl Engine {
                     Ok(()) => {
                         self.p.files_done += 1;
                         self.p.instant += 1;
+                        self.files.add(&src, self.display(&src), 0);
+                        self.files.set(&src, FileState::Done, "");
                     }
                     Err(e) if e.raw_os_error() == Some(libc::EXDEV) || e.kind() == io::ErrorKind::AlreadyExists => {
                         slow.push(src)
@@ -367,6 +547,9 @@ impl Engine {
                     Err(e) => {
                         self.error(&src, &e);
                         self.p.files_done += 1;
+                        self.files.add(&src, self.display(&src), 0);
+                        self.files.set(&src, FileState::Failed, &self.last_error);
+                        self.try_again(&src, &target, None);
                     }
                 }
             }
@@ -392,6 +575,99 @@ impl Engine {
         self.p.current_size = 0;
         self.p.current_done = 0;
         Ok(())
+    }
+
+    /// What failed, again: each item to the place it was going to. A move
+    /// then takes away the folders it leaves empty.
+    fn second_try(&mut self, dest: &Path) -> Step<()> {
+        let moving = self.spec.op == Op::Move;
+        let (kept, pairs): (Vec<Pair>, Vec<Pair>) = self.spec.pairs.clone().into_iter().partition(|p| p.copied.is_some());
+        let sources: Vec<PathBuf> = pairs.iter().map(|p| p.src.clone()).collect();
+        self.scan(&sources)?;
+        if !self.room_for(&sources, dest) {
+            return Ok(());
+        }
+        self.p.files_total += kept.len() as u64;
+        self.p.phase = if moving { "move" } else { "copy" }.into();
+        for p in pairs {
+            let (Some(dir), Some(name)) = (p.dst.parent(), p.dst.file_name()) else { continue };
+            if let Err(e) = fs::create_dir_all(dir) {
+                self.error(&p.src, &e);
+                self.try_again(&p.src, &p.dst, None);
+                self.files.set(&p.src, FileState::Failed, &self.last_error);
+                self.files.set_below(&p.src, FileState::Failed, &self.last_error);
+                match fs::symlink_metadata(&p.src) {
+                    Ok(meta) if meta.is_dir() => self.skip_tree(&p.src),
+                    Ok(meta) => self.skip(&meta),
+                    Err(_) => {}
+                }
+                continue;
+            }
+            let top = self.spec.roots.contains(&p.src);
+            self.item(&p.src, dir, name, moving, top)?;
+        }
+        for p in kept {
+            self.checkpoint()?;
+            self.p.current = self.display(&p.src);
+            let sides = fs::symlink_metadata(&p.src).ok().zip(fs::symlink_metadata(&p.dst).ok());
+            let same = sides.is_some_and(|(a, b)| {
+                let as_copied = p.copied == Some(Seen { size: a.len(), mtime: a.mtime() });
+                if a.file_type().is_symlink() {
+                    return as_copied && b.file_type().is_symlink() && fs::read_link(&p.src).ok() == fs::read_link(&p.dst).ok();
+                }
+                as_copied && a.is_file() && b.is_file() && a.len() == b.len()
+            });
+            self.remove_kept(&p, same, |p| fs::remove_file(p));
+        }
+        if moving {
+            self.empty_folders(|d| fs::remove_dir(d));
+        }
+        self.p.current.clear();
+        self.p.current_size = 0;
+        self.p.current_done = 0;
+        Ok(())
+    }
+
+    /// The original of an item already copied: deleted when `same`, that is
+    /// it has not changed since and the copy is still there, as big. The
+    /// copy's date does not count: some disks round it.
+    fn remove_kept(&mut self, p: &Pair, same: bool, remove: impl FnOnce(&Path) -> io::Result<()>) {
+        self.p.files_done += 1;
+        self.files.add(&p.src, self.display(&p.src), 0);
+        let left = match same {
+            true => match remove(&p.src) {
+                Ok(()) => {
+                    self.files.set(&p.src, FileState::Done, "");
+                    return;
+                }
+                Err(e) => {
+                    self.try_again(&p.src, &p.dst, p.copied);
+                    t!("copiato, ma l'originale non si cancella: {}", "copied, but the original cannot be deleted: {}", describe(&e))
+                }
+            },
+            false => t!("l'originale e la copia non sono più uguali: l'originale resta dov'è", "the original and the copy are no longer equal: the original stays where it is"),
+        };
+        self.error_msg(&p.src, left);
+        self.files.set(&p.src, FileState::Failed, &self.last_error);
+    }
+
+    /// The folders a second try of a move leaves empty, up to the items
+    /// first picked: `remove` fails on those that hold something.
+    fn empty_folders(&mut self, remove: impl Fn(&Path) -> io::Result<()>) {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for p in &self.spec.pairs {
+            for up in p.src.ancestors().skip(1) {
+                if !self.spec.roots.iter().any(|r| up.starts_with(r)) {
+                    break;
+                }
+                dirs.push(up.to_path_buf());
+            }
+        }
+        dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+        dirs.dedup();
+        for d in dirs {
+            let _ = remove(&d);
+        }
     }
 
     /// Folder synchronization: each of `members`, a path under the source,
@@ -428,6 +704,8 @@ impl Engine {
             let src = root.join(&rel);
             let dest_dir = rel.parent().map_or(dest.clone(), |p| dest.join(p));
             if !self.sync_ready(&src, &dest_dir.join(&name), expect.get(rel.to_str().unwrap_or_default()))? {
+                self.files.set(&src, FileState::Failed, &self.last_error);
+                self.files.set_below(&src, FileState::Failed, &self.last_error);
                 match fs::symlink_metadata(&src) {
                     Ok(meta) if meta.is_dir() => self.skip_tree(&src),
                     Ok(meta) => self.skip(&meta),
@@ -437,6 +715,9 @@ impl Engine {
             }
             if let Err(e) = fs::create_dir_all(&dest_dir) {
                 self.error(&dest_dir, &e);
+                self.try_again(&src, &dest_dir.join(&name), None);
+                self.files.set(&src, FileState::Failed, &self.last_error);
+                self.files.set_below(&src, FileState::Failed, &self.last_error);
                 match fs::symlink_metadata(&src) {
                     Ok(meta) if meta.is_dir() => self.skip_tree(&src),
                     Ok(meta) => self.skip(&meta),
@@ -487,6 +768,7 @@ impl Engine {
                 Ok(()) => Ok(true),
                 Err(e) => {
                     self.error_msg(target, t!("non va nel Cestino, quindi non viene sostituito: {}", "it cannot go to the recycle bin, so it is not replaced: {}", e));
+                    self.try_again(src, target, None);
                     Ok(false)
                 }
             },
@@ -501,18 +783,22 @@ impl Engine {
     fn scan(&mut self, sources: &[PathBuf]) -> Step<()> {
         self.p.phase = "scan".into();
         self.p.scanning = true;
+        let listed = matches!(self.spec.op, Op::Copy | Op::Move | Op::Sync);
         let mut seen = 0u64;
-        walk(sources, |_, meta| {
+        walk(sources, |path, meta| {
             seen += 1;
             if seen.is_multiple_of(512) {
                 self.checkpoint()?;
             }
             if meta.is_dir() {
                 self.p.dirs += 1;
+                self.files.add_dir(path);
             } else {
                 self.p.files_total += 1;
-                if meta.is_file() {
-                    self.p.bytes_total += meta.len();
+                let size = if meta.is_file() { meta.len() } else { 0 };
+                self.p.bytes_total += size;
+                if listed {
+                    self.files.add(path, self.display(path), size);
                 }
             }
             Ok(())
@@ -561,6 +847,19 @@ impl Engine {
     /// One item of the tree: `src` lands in `dest_dir` as `name`.
     fn item(&mut self, src: &Path, dest_dir: &Path, name: &OsStr, moving: bool, top: bool) -> Step<()> {
         self.checkpoint()?;
+        let (mark, out) = self.begin(src);
+        if out {
+            if let Ok(meta) = fs::symlink_metadata(src) {
+                self.skip(&meta);
+            }
+            return Ok(());
+        }
+        self.item_in(src, dest_dir, name, moving, top)?;
+        self.settle(src, &dest_dir.join(name), mark);
+        Ok(())
+    }
+
+    fn item_in(&mut self, src: &Path, dest_dir: &Path, name: &OsStr, moving: bool, top: bool) -> Step<()> {
         let meta = match fs::symlink_metadata(src) {
             Ok(meta) => meta,
             Err(e) => {
@@ -637,6 +936,7 @@ impl Engine {
                 self.p.files_done += 1;
                 if moving
                     && let Err(e) = fs::remove_file(src) {
+                        self.kept = Some((target, Seen { size: meta.len(), mtime: meta.mtime() }));
                         self.error_msg(src, t!("copiato, ma l'originale non si cancella: {}", "copied, but the original cannot be deleted: {}", describe(&e)));
                     }
             }
@@ -693,7 +993,7 @@ impl Engine {
                 }
             },
             None => {
-                if moving {
+                if moving && !self.some_out(src) {
                     match fs::rename(src, &target) {
                         Ok(()) => {
                             // the scan counted it: credit the whole tree at once
@@ -773,10 +1073,18 @@ impl Engine {
         self.unverified(bytes);
     }
 
+    /// What to do with a name already there: the last thing the user said.
+    fn policy(&mut self) -> Policy {
+        if let Some(p) = self.shared.state.lock().unwrap().policy.take() {
+            self.apply_all = Some(p);
+        }
+        self.apply_all.unwrap_or(self.spec.conflict)
+    }
+
     fn decide(&mut self, src: &Path, meta: &Metadata, target: &Path, old: &Metadata) -> Step<Decision> {
         let dir = target.parent().unwrap_or(Path::new("/"));
         let name = target.file_name().unwrap_or_default();
-        let policy = match self.apply_all.unwrap_or(self.spec.conflict) {
+        let policy = match self.policy() {
             Policy::Ask => self.ask(src, meta, target, old)?,
             p => p,
         };
@@ -932,6 +1240,12 @@ impl Engine {
         }
     }
 
+    /// Around the wait for the last writes, which moves no data to count.
+    fn flushing(&mut self, on: bool) {
+        self.p.step = if on { "flush".into() } else { String::new() };
+        self.emit_progress(on);
+    }
+
     /// Copies while hashing, then reads the copy back and compares.
     fn fill_verified(&mut self, mut input: &File, mut output: &File, size: u64, part: &Path) -> io::Result<()> {
         if self.buf.len() != CHUNK {
@@ -950,7 +1264,10 @@ impl Engine {
                 return Err(io::Error::from(io::ErrorKind::Interrupted));
             }
         }
-        output.sync_data()?;
+        self.flushing(true);
+        let synced = output.sync_data();
+        self.flushing(false);
+        synced?;
         // SAFETY: drop the copy from the page cache, so the check reads the disk
         unsafe { libc::posix_fadvise(output.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
         let phase = std::mem::replace(&mut self.p.phase, "verify".into());
@@ -1337,6 +1654,7 @@ impl Engine {
         let sources = self.spec.sources.clone();
         let recycle = self.spec.recycle.clone();
         let mut permanent = Vec::new();
+        let mut last = None;
         self.p.phase = "delete".into();
         self.p.files_total = sources.len() as u64;
         for src in sources {
@@ -1349,6 +1667,7 @@ impl Engine {
                     self.checkpoint()?;
                     if let Err(e) = to_recycle(&root, &rel, &src) {
                         self.error_msg(&src, e);
+                        self.delete_failed(&src, &mut last);
                     }
                     self.p.files_done += 1;
                 }
@@ -1388,7 +1707,11 @@ impl Engine {
         self.p.scanning = false;
         self.p.files_total = self.p.files_done + total;
         for src in permanent {
+            let before = self.p.errors;
             self.remove_tree(&src)?;
+            if self.p.errors > before {
+                self.delete_failed(&src, &mut last);
+            }
         }
         Ok(())
     }
@@ -1629,16 +1952,19 @@ fn leftover(name: &OsStr, kind: &fs::FileType, meta: impl FnOnce() -> Option<Met
         && meta().is_some_and(|m| crate::names::abandoned(&m, now))
 }
 
-/// Every item of the trees under `roots`, folders included and symlinks
-/// not followed, in no set order. `visit` may stop the walk.
+/// Every item of the trees under `roots`, folders included and symlinks not
+/// followed, in the order a copy takes them: a folder, then what it holds by
+/// name. `visit` may stop the walk.
 fn walk<E>(roots: &[PathBuf], mut visit: impl FnMut(&Path, &Metadata) -> Result<(), E>) -> Result<(), E> {
-    let mut stack = roots.to_vec();
+    let mut stack: Vec<PathBuf> = roots.iter().rev().cloned().collect();
     while let Some(path) = stack.pop() {
         let Ok(meta) = fs::symlink_metadata(&path) else { continue };
         visit(&path, &meta)?;
         if meta.is_dir()
             && let Ok(rd) = fs::read_dir(&path) {
+                let from = stack.len();
                 stack.extend(rd.flatten().map(|e| e.path()));
+                stack[from..].sort_by(|a, b| b.file_name().cmp(&a.file_name()));
             }
     }
     Ok(())
@@ -2079,5 +2405,144 @@ mod tests {
         assert_eq!(human(512), "512 B");
         assert_eq!(human(1536), "1,5 KB");
         assert_eq!(human(5 * 1024 * 1024 * 1024), "5,0 GB");
+    }
+
+    /// A folder on another file system than `scratch`'s, where there is one.
+    fn elsewhere(tag: &str) -> Option<PathBuf> {
+        let dir = Path::new("/dev/shm").join(format!("synofile-worker-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).ok()?;
+        (fs::metadata(&dir).ok()?.dev() != fs::metadata(std::env::temp_dir()).ok()?.dev()).then_some(dir)
+    }
+
+    fn lock(p: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn run_job(v: serde_json::Value) -> Engine {
+        let mut e = engine(serde_json::from_value(v).unwrap());
+        assert!(e.transfer().is_ok());
+        assert_eq!(e.p.files_done, e.p.files_total, "the bar ends full");
+        assert_eq!(e.p.bytes_done, e.p.bytes_total);
+        assert!(e.files.settled.iter().all(|s| *s), "every file of the list has come to something");
+        e
+    }
+
+    // SAFETY: geteuid has no preconditions
+    fn root() -> bool {
+        unsafe { libc::geteuid() == 0 }
+    }
+
+    #[test]
+    fn a_failed_move_is_ended_by_the_second_try() {
+        let (a, Some(b)) = (scratch("again"), elsewhere("again")) else { return };
+        if root() {
+            return;
+        }
+        fs::create_dir_all(a.join("d/sub")).unwrap();
+        for f in ["d/1", "d/sub/2", "d/sub/3"] {
+            fs::write(a.join(f), f).unwrap();
+        }
+        lock(&a.join("d/sub/2"), 0);
+        let src = a.join("d");
+        let e = run_job(serde_json::json!({ "op": "move", "sources": [src], "dest": b }));
+        assert_eq!((e.p.errors, e.again), (1, 1));
+        assert!(a.join("d/sub/2").exists() && !a.join("d/1").exists() && !a.join("d/sub/3").exists());
+        let pairs = serde_json::json!([{ "src": a.join("d/sub/2"), "dst": b.join("d/sub/2") }]);
+        let again = serde_json::json!({ "op": "move", "sources": [a.join("d/sub/2")], "dest": b, "pairs": pairs, "roots": [src] });
+        // still locked: it fails again, and nothing else goes
+        assert_eq!(run_job(again.clone()).again, 1);
+        assert!(a.join("d/sub/2").exists());
+        lock(&a.join("d/sub/2"), 0o644);
+        // something the user put there meanwhile keeps its folder
+        fs::write(a.join("d/new"), "").unwrap();
+        assert_eq!(run_job(again).p.errors, 0);
+        assert_eq!(fs::read_to_string(b.join("d/sub/2")).unwrap(), "d/sub/2");
+        assert!(!a.join("d/sub").exists() && a.join("d/new").exists());
+        assert!(a.exists());
+        for d in [a, b] {
+            fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_original_goes_only_if_equal_to_its_copy() {
+        let (a, Some(b)) = (scratch("kept"), elsewhere("kept")) else { return };
+        if root() {
+            return;
+        }
+        fs::create_dir_all(a.join("d")).unwrap();
+        for f in ["d/1", "d/2", "d/3"] {
+            fs::write(a.join(f), "same").unwrap();
+        }
+        // a folder that cannot be written to: copied, the originals stay
+        lock(&a.join("d"), 0o555);
+        let e = run_job(serde_json::json!({ "op": "move", "sources": [a.join("d")], "dest": b }));
+        assert_eq!((e.p.errors, e.again), (3, 3));
+        lock(&a.join("d"), 0o755);
+        let seen = |f: &str| fs::metadata(a.join(f)).map(|m| serde_json::json!({ "size": m.len(), "mtime": m.mtime() })).unwrap();
+        let was = ["d/1", "d/2", "d/3"].map(|f| (f, seen(f)));
+        // a disk that rounds dates: the copy's own is not looked at
+        fs::File::options().write(true).open(b.join("d/1")).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        fs::write(a.join("d/2"), "SAME").unwrap();
+        fs::File::options().write(true).open(a.join("d/2")).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        fs::remove_file(b.join("d/3")).unwrap();
+        let pairs: Vec<_> = was.iter().map(|(f, w)| serde_json::json!({ "src": a.join(f), "dst": b.join(f), "copied": w })).collect();
+        let e = run_job(serde_json::json!({ "op": "move", "sources": [a.join("d/1")], "dest": b, "pairs": pairs, "roots": [a.join("d")] }));
+        assert_eq!((e.p.errors, e.again), (2, 0));
+        assert!(!a.join("d/1").exists() && a.join("d/2").exists() && a.join("d/3").exists());
+        for d in [a, b] {
+            fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_failed_item_is_not_skipped_too() {
+        let dir = scratch("pipe");
+        fs::create_dir_all(dir.join("s")).unwrap();
+        fs::create_dir_all(dir.join("t/s/f")).unwrap();
+        // a file where a folder has its name
+        fs::write(dir.join("s/f"), "x").unwrap();
+        let e = run_job(serde_json::json!({ "op": "copy", "sources": [dir.join("s")], "dest": dir.join("t"), "conflict": "overwrite" }));
+        assert_eq!((e.p.errors, e.p.skipped, e.again), (1, 0, 1));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_taken_out_stays_where_it_is() {
+        let dir = scratch("out");
+        fs::create_dir_all(dir.join("s/d/e")).unwrap();
+        fs::create_dir_all(dir.join("t/d")).unwrap();
+        for f in ["s/d/a", "s/d/e/b", "s/d/e/c", "t/d/a"] {
+            fs::write(dir.join(f), f).unwrap();
+        }
+        let mut e = engine(serde_json::from_value(serde_json::json!({ "op": "move", "sources": [dir.join("s/d")], "dest": dir.join("t"), "conflict": "skip" })).unwrap());
+        // the rows are a, e/b, e/c: the folder e cannot be renamed whole
+        e.shared.state.lock().unwrap().out.insert(2);
+        assert!(e.transfer().is_ok());
+        assert_eq!((e.p.skipped, e.p.errors), (2, 0));
+        assert!(dir.join("s/d/e/c").exists() && !dir.join("s/d/e/b").exists() && dir.join("t/d/e/b").exists());
+        assert!(!dir.join("t/d/e/c").exists());
+        assert_eq!(fs::read_to_string(dir.join("t/d/a")).unwrap(), "t/d/a");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_list_follows_the_order_of_the_copy() {
+        let dir = scratch("order");
+        for f in ["s/b", "s/a.x", "s/a/z", "s/a/c/k", "s/c"] {
+            fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+            fs::write(dir.join(f), f).unwrap();
+        }
+        fs::create_dir_all(dir.join("t")).unwrap();
+        let mut e = engine(serde_json::from_value(serde_json::json!({ "op": "copy", "sources": [dir.join("s")], "dest": dir.join("t") })).unwrap());
+        assert!(e.scan(&e.spec.sources.clone()).is_ok());
+        let names: Vec<String> = e.files.paths.iter().map(|p| e.display(p)).collect();
+        assert_eq!(names, ["s/a/c/k", "s/a/z", "s/a.x", "s/b", "s/c"]);
+        // a folder failed or renamed whole: its files, and no others
+        e.files.set_below(&dir.join("s/a"), FileState::Done, "");
+        assert_eq!(e.files.settled, [true, true, false, false, false]);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

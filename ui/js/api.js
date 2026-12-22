@@ -263,6 +263,7 @@ export const api = {
   savePrefs: (p, keepalive) => call("prefs", { body: p, keepalive }),
   jobs: (since) => call("jobs", { params: { since } }),
   newJob: (job) => call("jobs/new", { body: job }),
+  jobFiles: (id, since) => call("jobs/files", { params: { id, since } }),
   control: (id, action, extra = {}) => call("jobs/control", { body: { id, action, ...extra } }),
   view: (path) => url("view", { path }),
   thumb: (path, big) => url("thumb", { path, size: big ? "big" : undefined }),
