@@ -1,6 +1,6 @@
 [package]
 name = "synofile"
-version = "0.9.28"
+version = "0.9.29"
 edition = "2024"
 license = "MIT"
 description = "Synology DSM package: a fast, dark file manager for the shared folders, with a detailed transfer dialog"
@@ -17,9 +17,9 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 crc32fast = "1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # remote connections: SMB 2/3 and SFTP, pure Rust
-smb = { version = "0.12.1", default-features = false, features = ["multi_threaded", "sign", "encrypt"] }
-russh = { version = "0.54", default-features = false, features = ["ring", "rsa"] }
-russh-sftp = "2.4"
+smb = { version = "0.13", default-features = false, features = ["multi_threaded", "sign", "encrypt"] }
+russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
+russh-sftp = "4"
 tokio = { version = "1", features = ["rt", "net", "time", "io-util"] }
 aes-gcm = "0.10"
 # the login cache's keys (already built for russh)
@@ -30,6 +30,17 @@ md5 = { package = "md-5", version = "0.10", default-features = false }
 nom-exif = "3"
 # the advanced search: names by regular expression, text inside files
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+rc_mutex = "warn"
+large_futures = "warn"
+undocumented_unsafe_blocks = "warn"
 
 [profile.release]
 lto = true

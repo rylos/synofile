@@ -9,7 +9,7 @@ use std::time::Duration;
 use smb::{
     Client, ClientConfig, CreateOptions, FileAccessMask, FileAttributes, FileBasicInformation, FileCreateArgs, FileDirectoryInformation,
     FileDispositionInformation, FileFsFullSizeInformation, FileRenameInformation, IoctlBuffer, PipeTransceiveRequest, Resource,
-    UncPath,
+    ShareAccessFlags, UncPath,
 };
 
 use smb::binrw_util::prelude::FileTime;
@@ -219,6 +219,9 @@ impl Fs for Smb {
             None => FileCreateArgs::make_overwrite(FileAttributes::new(), CreateOptions::new().with_non_directory_file(true)),
             Some(_) => FileCreateArgs::make_open_existing(FileAccessMask::new().with_generic_read(true).with_generic_write(true)),
         };
+        // others may write too: the pieces of an upload arrive several at once,
+        // each through an open of its own
+        let args = args.with_share_access(ShareAccessFlags::new().with_read(true).with_write(true).with_delete(true));
         match self.open(path, &args)? {
             Resource::File(file) => Ok(Box::new(SmbFile::new(file, 0, at.unwrap_or(0)))),
             other => {
@@ -260,7 +263,7 @@ impl Fs for Smb {
             return Err(errno(libc::EACCES));
         }
         let options = if dir { CreateOptions::new().with_directory_file(true) } else { CreateOptions::new().with_non_directory_file(true) };
-        let args = FileCreateArgs { options, ..FileCreateArgs::make_open_existing(FileAccessMask::new().with_delete(true).with_file_read_attributes(true)) };
+        let args = FileCreateArgs::make_open_existing(FileAccessMask::new().with_delete(true).with_file_read_attributes(true)).with_options(options);
         let r = self.open(path, &args)?;
         let result = match &r {
             Resource::File(f) => f.set_info(FileDispositionInformation::default()),

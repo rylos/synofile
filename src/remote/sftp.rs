@@ -6,9 +6,9 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use russh::keys::ssh_key::{HashAlg, LineEnding, PublicKey};
-use russh::keys::{PrivateKey, PrivateKeyWithHashAlg};
-use russh_sftp::client::SftpSession;
+use russh::keys::ssh_key::{HashAlg, LineEnding};
+use russh::keys::{PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh_sftp::client::{Config, SftpSession};
 use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::runtime::Runtime;
@@ -16,9 +16,13 @@ use tokio::runtime::Runtime;
 use super::{Conn, Entry, Fs, Reader, Writer, errno};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
-/// How long the server may take to confirm what was written: the library
-/// sets no limit of its own there, and a busy disk may need a while.
+/// How long the server may take to confirm what was written: a busy disk
+/// may need a while.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
+/// The library's own limit for a write, in seconds: out of the way. Its clock
+/// also runs while a job is paused, and the first write after a long pause
+/// would find the earlier ones expired. `watched` counts only while waiting.
+const WRITE_LIBRARY_LIMIT: u64 = 30 * 86_400;
 
 type Link = Arc<russh::client::Handle<Check>>;
 
@@ -40,7 +44,7 @@ async fn watched<T>(link: &Link, limit: Duration, work: impl Future<Output = io:
 
 pub struct Sftp {
     rt: Arc<Runtime>,
-    sftp: SftpSession,
+    sftp: Arc<SftpSession>,
     link: Link,
     /// the server's key as seen on this connection
     pub host_key: String,
@@ -66,8 +70,8 @@ impl Check {
 
 impl russh::client::Handler for Check {
     type Error = russh::Error;
-    async fn check_server_key(&mut self, key: &PublicKey) -> Result<bool, Self::Error> {
-        let seen = key.fingerprint(HashAlg::Sha256).to_string();
+    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        let seen = key.public_key().fingerprint(HashAlg::Sha256).to_string();
         let ok = self.accepts(&seen);
         *self.seen.lock().unwrap() = seen;
         Ok(ok)
@@ -167,14 +171,14 @@ impl Sftp {
             }
             let channel = session.channel_open_session().await.map_err(other)?;
             channel.request_subsystem(true, "sftp").await.map_err(other)?;
-            let sftp = SftpSession::new(channel.into_stream()).await.map_err(map)?;
+            let sftp = SftpSession::new_with_config(channel.into_stream(), limits()).await.map_err(map)?;
             sftp.set_timeout(TIMEOUT.as_secs());
-            let home = sftp.canonicalize(".").await.unwrap_or_else(|_| "/".into());
+            let home = sftp.canonicalize(".").await.map_or_else(|_| "/".into(), |p| p.to_string());
             Ok((session, sftp, home))
         });
         let (session, sftp, home) = result?;
         let host_key = seen.lock().unwrap().clone();
-        Ok(Self { rt, sftp, link: Arc::new(session), host_key, home })
+        Ok(Self { rt, sftp: Arc::new(sftp), link: Arc::new(session), host_key, home })
     }
 
     fn path(parts: &[String]) -> String {
@@ -204,7 +208,8 @@ impl Fs for Sftp {
         let items = self.rt.block_on(self.sftp.read_dir(path.clone())).map_err(map)?;
         let mut out = Vec::new();
         for item in items {
-            let name = item.file_name();
+            // not UTF-8: shown with replacement characters
+            let name = item.file_name().to_string();
             if !super::plain_name(&name) {
                 continue;
             }
@@ -235,7 +240,7 @@ impl Fs for Sftp {
         }
         let len = meta.size.unwrap_or(0);
         let file = self.rt.block_on(self.sftp.open(p.clone())).map_err(map)?;
-        let mut r = SftpFile::new(&self.rt, &self.link, file, len);
+        let mut r = SftpFile::new(self, file, len);
         // more handles only for a file worth reading ahead
         if len > BLOCK as u64 {
             for _ in 1..AHEAD {
@@ -258,7 +263,7 @@ impl Fs for Sftp {
                 f
             }
         };
-        let mut w = SftpFile::new(&self.rt, &self.link, file, 0);
+        let mut w = SftpFile::new(self, file, 0);
         w.pos = at.unwrap_or(0);
         Ok(Box::new(w))
     }
@@ -312,12 +317,22 @@ impl Fs for Sftp {
 
 type RFile = russh_sftp::client::fs::File;
 
-/// Read ahead: blocks of this size, as many in flight as handles.
-const BLOCK: usize = 1024 * 1024;
+/// Read ahead: blocks of this size, as many in flight as handles. The library
+/// always asks for as much as the server gives at once (255 KiB for OpenSSH):
+/// a block is a whole number of those, or the rest would be read twice.
+const BLOCK: usize = 4 * 255 * 1024;
 const AHEAD: usize = 6;
+
+/// What the library may have in flight on one handle. It would read ahead by
+/// itself, but the blocks above already do, and what it asked for past the end
+/// of a block would be thrown away.
+fn limits() -> Config {
+    Config { max_concurrent_reads: 1, max_concurrent_writes: 8, max_write_packet_len: 256 * 1024, ..Config::default() }
+}
 
 struct SftpFile {
     rt: Arc<Runtime>,
+    sftp: Arc<SftpSession>,
     link: Link,
     file: Option<RFile>,
     len: u64,
@@ -329,8 +344,8 @@ struct SftpFile {
 }
 
 impl SftpFile {
-    fn new(rt: &Arc<Runtime>, link: &Link, file: RFile, len: u64) -> Self {
-        Self { rt: Arc::clone(rt), link: Arc::clone(link), file: Some(file), len, spare: Vec::new(), pos: 0, ahead: Vec::new(), ahead_at: 0 }
+    fn new(on: &Sftp, file: RFile, len: u64) -> Self {
+        Self { rt: Arc::clone(&on.rt), sftp: Arc::clone(&on.sftp), link: Arc::clone(&on.link), file: Some(file), len, spare: Vec::new(), pos: 0, ahead: Vec::new(), ahead_at: 0 }
     }
 
     fn file(&mut self) -> io::Result<&mut RFile> {
@@ -449,8 +464,11 @@ impl Seek for SftpFile {
 impl Write for SftpFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let (rt, link) = (Arc::clone(&self.rt), Arc::clone(&self.link));
+        let sftp = Arc::clone(&self.sftp);
         let f = self.file()?;
+        sftp.set_timeout(WRITE_LIBRARY_LIMIT);
         let r = rt.block_on(watched(&link, WRITE_TIMEOUT, f.write(buf)));
+        sftp.set_timeout(TIMEOUT.as_secs());
         if r.is_err() {
             // closing it properly would wait for the same answers again
             self.file = None;

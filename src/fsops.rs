@@ -227,8 +227,9 @@ pub fn access(path: &Path, mode: i32) -> bool {
 /// to root too. The snapshot is the nearest subvolume top above, same device.
 fn read_only_place(path: &Path) -> bool {
     let Ok(c) = CString::new(path.as_os_str().as_bytes()) else { return true };
-    // SAFETY: zeroed out-parameter, valid C string
+    // SAFETY: plain integers, for which all zeroes is a valid value
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: a NUL-terminated path and a statvfs for the call to fill
     if unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0 && st.f_flag & libc::ST_RDONLY != 0 {
         return true;
     }
@@ -691,8 +692,9 @@ pub fn search(root: &Path, pattern: &Pattern, limit: usize, budget: Duration, fi
 /// Space on the filesystem holding `path`: (free for the user, total).
 pub fn space(path: &Path) -> Option<(u64, u64)> {
     let c = CString::new(path.as_os_str().as_bytes()).ok()?;
-    // SAFETY: zeroed out-parameter, valid C string
+    // SAFETY: plain integers, for which all zeroes is a valid value
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: a NUL-terminated path and a statvfs for the call to fill
     if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
         return None;
     }

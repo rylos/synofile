@@ -108,6 +108,7 @@ fn cache_dir() -> Option<PathBuf> {
     let _ = fs::DirBuilder::new().mode(0o700).create(&dir);
     let meta = fs::symlink_metadata(&dir).ok()?;
     // only a private folder of ours: never follow somebody else's
+    // SAFETY: getuid cannot fail
     (meta.is_dir() && meta.uid() == unsafe { libc::getuid() } && meta.permissions().mode() & 0o077 == 0).then_some(dir)
 }
 

@@ -2429,8 +2429,8 @@ mod tests {
         e
     }
 
-    // SAFETY: geteuid has no preconditions
     fn root() -> bool {
+        // SAFETY: geteuid has no preconditions
         unsafe { libc::geteuid() == 0 }
     }
 

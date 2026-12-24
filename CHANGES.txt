@@ -1,3 +1,6 @@
+v0.9.29
+- Security: newer versions of the libraries behind the connections to SFTP and SMB servers, and of the one that reads JSON: they close 13 of the 14 vulnerabilities published for the earlier ones. The last, in the RSA library, has no fix that the SMB library accepts yet. Saved connections and the remembered keys of the servers stay as they are.
+
 v0.9.28
 - NEW — Transfer queue by disk and server: a transfer waits only for those that use the same disks or the same server, the others run together. Transfers on the same files keep their order: nothing is deleted before it has been copied. The queue is reordered by dragging, and says what each one waits for (transfer window › queued transfers).
 - NEW — The files of a transfer one by one: done, in progress, skipped, already there or failed and why; a file can be taken out before its turn (transfer window › files in the list).
