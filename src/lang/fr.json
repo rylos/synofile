@@ -122,5 +122,12 @@
  "non dentro un archivio": "pas dans une archive",
  "aspetta un trasferimento che sta usando gli stessi file": "il attend un transfert qui utilise les mêmes fichiers",
  "l'originale e la copia non sono più uguali: l'originale resta dov'è": "l'original et la copie ne sont plus identiques : l'original reste où il est",
- "i trasferimenti che usano gli stessi file restano nel loro ordine": "les transferts qui utilisent les mêmes fichiers gardent leur ordre"
+ "i trasferimenti che usano gli stessi file restano nel loro ordine": "les transferts qui utilisent les mêmes fichiers gardent leur ordre",
+ "copiato, ma il file di prima non si cancella e resta come «{}»: {}": "copié, mais le fichier précédent ne peut pas être supprimé et reste sous le nom « {} » : {}",
+ "il nome non è testo valido (UTF-8): non si può copiare su un server": "le nom n'est pas du texte valide (UTF-8) : impossible de le copier sur un serveur",
+ "il server non risponde più: {}": "le serveur ne répond plus : {}",
+ "l'elenco delle connessioni non si legge: {}": "la liste des connexions est illisible : {}",
+ "l'originale è cambiato durante lo spostamento: resta dov'è": "l'original a changé pendant le déplacement : il reste où il est",
+ "non sostituito, e il file di prima è rimasto con il nome «{}»: {}": "non remplacé, et le fichier précédent est resté sous le nom « {} » : {}",
+ "è già in questa cartella, raggiunta per un'altra via: non spostato": "déjà dans ce dossier, atteint par un autre chemin : non déplacé"
 }

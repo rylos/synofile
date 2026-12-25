@@ -136,6 +136,9 @@ impl Entry {
 
 pub trait Reader: Read + Seek + Send {
     fn len(&self) -> u64;
+    /// When it was last changed, as the server said on opening it: tenths of a
+    /// microsecond since 1970. A folder's listing may be late (NTFS).
+    fn modified(&self) -> i64;
 }
 
 pub trait Writer: Write + Send {
@@ -248,23 +251,50 @@ struct Stored {
 }
 
 pub fn load(user: &str) -> Vec<Conn> {
-    let Ok(bytes) = std::fs::read(user_file(user)) else { return Vec::new() };
-    let stored: Vec<Stored> = serde_json::from_slice(&bytes).unwrap_or_default();
+    let Ok(stored) = read_stored(&user_file(user)) else { return Vec::new() };
     let key = key().ok();
-    stored
-        .into_iter()
-        .map(|s| {
-            let mut c = s.conn;
-            c.password = key.as_ref().and_then(|k| open(k, &s.secret)).unwrap_or_default();
-            if c.auth == "own" {
-                c.ssh_key = key.as_ref().and_then(|k| open(k, &s.key_secret)).unwrap_or_default();
-            }
-            c
-        })
-        .collect()
+    stored.into_iter().map(|s| s.opened(key.as_ref())).collect()
 }
 
-pub fn store(user: &str, conns: &[Conn]) -> io::Result<()> {
+/// The file as it is: none yet is an empty list, one that cannot be read an error.
+fn read_stored(file: &Path) -> io::Result<Vec<Stored>> {
+    match std::fs::read(file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| io::Error::other(t!("l'elenco delle connessioni non si legge: {}", "the list of the connections cannot be read: {}", e))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+impl Stored {
+    /// The connection with its secrets; with none, without the key that seals them.
+    fn opened(self, key: Option<&[u8; 32]>) -> Conn {
+        let mut c = self.conn;
+        c.password = key.and_then(|k| open(k, &self.secret)).unwrap_or_default();
+        if c.auth == "own" {
+            c.ssh_key = key.and_then(|k| open(k, &self.key_secret)).unwrap_or_default();
+        }
+        c
+    }
+}
+
+/// Changes the user's connections, one change at a time among all the
+/// processes, on the list as it is now: each writes the whole file. Nothing
+/// slow belongs in `f`, which says whether it changed anything.
+pub fn change(user: &str, f: impl FnOnce(&mut Vec<Conn>) -> bool) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let key = key()?;
+    let lock = std::fs::OpenOptions::new().write(true).create(true).custom_flags(libc::O_NOFOLLOW).mode(0o600).open(dir().join("conns.lock"))?;
+    // SAFETY: flock on a descriptor we own; released when `lock` closes
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut list: Vec<Conn> = read_stored(&user_file(user))?.into_iter().map(|s| s.opened(Some(&key))).collect();
+    if f(&mut list) { store(user, &list) } else { Ok(()) }
+}
+
+/// Only from `change`, which holds the lock.
+fn store(user: &str, conns: &[Conn]) -> io::Result<()> {
     let key = key()?;
     let stored: Vec<Stored> = conns
         .iter()
@@ -306,7 +336,7 @@ pub fn may_pin() -> bool {
 
 /// How long the first look at an SFTP server's key may take: the CGI waits
 /// on it, and the daemon answers the CGI within 15 seconds.
-const PIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+pub const PIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Pins the key of an SFTP server none is known for yet (the server was
 /// out of reach when the connection was saved): learnt now, without
@@ -319,19 +349,20 @@ pub fn pin_host_key(user: &str, conn: &mut Conn) -> io::Result<()> {
     if !may_pin() {
         return Err(io::Error::from(io::ErrorKind::PermissionDenied));
     }
-    let key = sftp::server_key(conn, PIN_TIMEOUT)?;
-    let mut saved = load(user);
-    if let Some(s) = saved.iter_mut().find(|s| s.id == conn.id) {
+    let mut key = sftp::server_key(conn, PIN_TIMEOUT)?;
+    change(user, |saved| {
+        let Some(s) = saved.iter_mut().find(|s| s.id == conn.id) else { return false };
         if !s.host_key.is_empty() {
             // pinned by someone else meanwhile: that one counts
-            conn.host_key = s.host_key.clone();
-            return Ok(());
+            key = s.host_key.clone();
+            return false;
         }
-        if s.kind == conn.kind && s.host.eq_ignore_ascii_case(&conn.host) && s.port == conn.port {
+        let same = s.kind == conn.kind && s.host.eq_ignore_ascii_case(&conn.host) && s.port == conn.port;
+        if same {
             s.host_key = key.clone();
-            store(user, &saved)?;
         }
-    }
+        same
+    })?;
     conn.host_key = key;
     Ok(())
 }
@@ -623,6 +654,16 @@ mod tests {
         std::fs::write(&path, b"too short").unwrap();
         assert!(key_at(&path).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"too short");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_list_is_not_an_empty_one() {
+        let dir = scratch("list");
+        let path = dir.join("u.json");
+        assert!(read_stored(&path).unwrap().is_empty());
+        std::fs::write(&path, b"[{").unwrap();
+        assert!(read_stored(&path).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

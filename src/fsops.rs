@@ -702,6 +702,30 @@ pub fn space(path: &Path) -> Option<(u64, u64)> {
 }
 
 /// An I/O error in words the interface shows as they are.
+/// Gives a copy the user attributes of its original (what Samba, macOS and
+/// other programs keep there), but not DSM's own. Best effort: the contents
+/// matter more, and not every file system keeps them.
+pub fn copy_user_attrs(from: &fs::File, to: &fs::File) {
+    use std::os::fd::AsRawFd;
+    let (from, to) = (from.as_raw_fd(), to.as_raw_fd());
+    let read = |call: &dyn Fn(*mut u8, usize) -> isize| -> Option<Vec<u8>> {
+        let mut buf = vec![0u8; usize::try_from(call(std::ptr::null_mut(), 0)).ok()?];
+        let n = usize::try_from(call(buf.as_mut_ptr(), buf.len())).ok()?;
+        buf.truncate(n);
+        Some(buf)
+    };
+    // SAFETY: an open descriptor and a buffer of the length given
+    let Some(names) = read(&|b, n| unsafe { libc::flistxattr(from, b.cast(), n) }) else { return };
+    for name in names.split(|&b| b == 0).filter(|n| n.starts_with(b"user.") && !n.starts_with(b"user.syno")) {
+        let Ok(name) = CString::new(name) else { continue };
+        // SAFETY: as above, and a valid C string
+        if let Some(value) = read(&|b, n| unsafe { libc::fgetxattr(from, name.as_ptr(), b.cast(), n) }) {
+            // SAFETY: as above
+            unsafe { libc::fsetxattr(to, name.as_ptr(), value.as_ptr().cast(), value.len(), 0) };
+        }
+    }
+}
+
 pub fn describe(e: &io::Error) -> String {
     match e.raw_os_error() {
         Some(libc::EACCES) | Some(libc::EPERM) => t!("permesso negato", "permission denied"),

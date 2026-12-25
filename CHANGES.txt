@@ -1,3 +1,14 @@
+v0.9.30
+- Saving a file of your own with the editor removed its Synology permissions (ACL), those inherited from the folder too, and left it open to every user who can reach it: the permissions now stay as they are. A file saved with an earlier version gets the permissions of its folder back with this command, over SSH: /usr/syno/bin/synoacltool -enforce-inherit "/volume1/…/file".
+- Moving a file onto itself on an SMB or SFTP server, with the answer "overwrite", deleted it: it is now skipped. The same when one folder is reached by two ways.
+- A move to another disk deletes the originals only once the copies are written to the disk, and leaves in place, with an error, an original that changed meanwhile. A file that appears in the destination during a copy is no longer replaced without asking, and on a server the old file goes only once the new one has its place.
+- The list of the connections could lose changes made at the same moment, or everything if its file could not be read. After changing the server of a connection, its new key is remembered instead of the old one.
+- A server that stops answering ends the transfer with an error, instead of trying every file. Files and folders that cannot be read are reported, no longer left out in silence, and names that are not valid text no longer hide what follows them in an archive.
+- Files with holes (disks of virtual machines) keep them when copied, moves inside a server into a folder already there no longer copy the data, and the space check no longer stops moves that need no space. The attributes other programs keep with a file are copied too.
+- Queue: a transfer behind one that waits for an answer no longer holds back the others, and none starts where a clean-up is at work.
+- After an extraction cut short, its hidden folder is removed; a compression cut short no longer blocks the next try.
+- Editor: two quick saves no longer look like somebody else's change. Shift extends the selection from the right item after the list changes. The icons of the folders follow names swapped in a batch rename, and Undo. "Restore defaults" keeps folder icons, layouts, saved searches, rename presets and folder pairs. A date out of range no longer keeps a folder from showing.
+
 v0.9.29
 - Security: newer versions of the libraries behind the connections to SFTP and SMB servers, and of the one that reads JSON: they close 13 of the 14 vulnerabilities published for the earlier ones. The last, in the RSA library, has no fix that the SMB library accepts yet. Saved connections and the remembered keys of the servers stay as they are.
 

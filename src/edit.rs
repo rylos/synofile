@@ -65,6 +65,14 @@ pub fn save(out: &mut impl Write, path: &Path, text: &[u8], expected: &str, forc
     reply(out, &json!({ "stamp": stamp }))
 }
 
+/// Whether a file has entries of its own in its Synology ACL, besides those of its folder.
+fn has_own_acl(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+    // SAFETY: valid C strings; with no buffer only the size is asked
+    unsafe { libc::getxattr(path.as_ptr(), c"system.syno_acl_self".as_ptr(), std::ptr::null_mut(), 0) >= 0 }
+}
+
 /// The saving itself, and the file's new stamp.
 fn write(path: &Path, text: &[u8], expected: &str, force: bool) -> Result<String, ApiError> {
     // a symlink stays one: the file it points to is the one saved
@@ -79,7 +87,7 @@ fn write(path: &Path, text: &[u8], expected: &str, force: bool) -> Result<String
     }
     // SAFETY: a plain getter
     let own = meta.uid() == unsafe { libc::geteuid() };
-    if own && meta.nlink() == 1 {
+    if own && meta.nlink() == 1 && !has_own_acl(path) {
         // a new file beside it, renamed over it: never half written
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let tmp = path.with_file_name(crate::names::part_name(&name, "synofile-edit"));
@@ -88,7 +96,14 @@ fn write(path: &Path, text: &[u8], expected: &str, force: bool) -> Result<String
         let result = (|| -> io::Result<()> {
             let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&tmp)?;
             f.write_all(text)?;
-            f.set_permissions(std::fs::Permissions::from_mode(meta.mode() & 0o7777))?;
+            if let Ok(old) = std::fs::File::open(path) {
+                crate::fsops::copy_user_attrs(&old, &f);
+            }
+            // only when it differs: on DSM any chmod throws the ACL away, the inherited one
+            // too, and leaves the file open to everyone (the mode of an ACL file is 777)
+            if (f.metadata()?.mode() ^ meta.mode()) & 0o7777 != 0 {
+                f.set_permissions(std::fs::Permissions::from_mode(meta.mode() & 0o7777))?;
+            }
             let _ = std::os::unix::fs::fchown(&f, None, Some(meta.gid()));
             f.sync_all()?;
             std::fs::rename(&tmp, path)
@@ -98,7 +113,8 @@ fn write(path: &Path, text: &[u8], expected: &str, force: bool) -> Result<String
             return Err(e.into());
         }
     } else {
-        // someone else's file (or hard-linked): written in place, so it
+        // someone else's file (or hard-linked, or with ACL entries of its own, which a
+        // new file cannot be given): written in place, so it
         // keeps its owner, ACL and links. Cut to size only after: a full
         // disk leaves the old text partly overwritten, never an empty file.
         let mut f = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_CLOEXEC).open(path)?;
@@ -184,6 +200,28 @@ mod tests {
         std::fs::hard_link(&f, &other).unwrap();
         write(&f, b"short", &stamp_of(&f), false).unwrap();
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "short");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Says something only on a Synology, in a folder with ACLs (TMPDIR).
+    #[test]
+    fn a_save_keeps_the_acl() {
+        const TOOL: &str = "/usr/syno/bin/synoacltool";
+        let dir = std::env::temp_dir().join(format!("synofile-acl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let acl = |f: &Path| std::process::Command::new(TOOL).arg("-get").arg(f).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        for own in [false, true] {
+            let f = dir.join(format!("{own}.txt"));
+            std::fs::write(&f, "one").unwrap();
+            if own {
+                let _ = std::process::Command::new(TOOL).arg("-add").arg(&f).arg("user:guest:allow:r-x---a-R-c--:---n").output();
+            }
+            let before = acl(&f);
+            println!("own {own}, seen {}: {before}", has_own_acl(&f));
+            write(&f, b"longer text", "", true).unwrap_or_else(|_| panic!("not saved"));
+            assert_eq!(std::fs::read(&f).unwrap(), b"longer text");
+            assert_eq!(acl(&f), before);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

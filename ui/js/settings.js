@@ -183,7 +183,9 @@ export function openSettings(start = "look") {
   $(".x", dlg).onclick = () => dlg.close();
   $(".ok", dlg).onclick = () => dlg.close();
   $(".reset", dlg).onclick = () => {
-    const keep = { favorites: prefs.favorites, tabs: prefs.tabs };
+    // what the user made is no setting: it stays
+    const { favorites, tabs, folderIcons, folderPairs, savedSearches, renamePresets, layouts } = prefs;
+    const keep = { favorites, tabs, folderIcons, folderPairs, savedSearches, renamePresets, layouts };
     save({ ...structuredClone(DEFAULTS), ...keep });
     show(dlg.querySelector("nav .on")?.dataset.s || "look");
   };

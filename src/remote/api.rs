@@ -113,7 +113,7 @@ fn public_list(user: &str, list: &[Conn]) -> Value {
 
 /// The routes `conns…`, before the CGI becomes the user.
 pub fn conns(req: &Request, out: &mut impl Write, user: &str) -> Result<(), ApiError> {
-    let mut list = super::load(user);
+    let list = super::load(user);
     match req.route.as_str() {
         "conns" => reply(out, &public_list(user, &list)),
         "conns/save" => {
@@ -128,30 +128,43 @@ pub fn conns(req: &Request, out: &mut impl Write, user: &str) -> Result<(), ApiE
             {
                 c.host_key = s.host_key.clone();
             }
-            // the login failed (a wrong password, say): the key is learnt all the same
+            // the login failed (a wrong password, say): the key is learnt all the same,
+            // whatever the saved connection has: that is the key of before the edit
             if c.kind == Kind::Sftp && c.host_key.is_empty() {
-                let _ = super::pin_host_key(user, &mut c);
+                c.host_key = super::sftp::server_key(&c, super::PIN_TIMEOUT).unwrap_or_default();
             }
-            match saved {
-                Some(i) => list[i] = c.clone(),
-                None => list.push(c.clone()),
+            let mut deleted = false;
+            super::change(user, |list| {
+                match list.iter_mut().find(|s| s.id == c.id) {
+                    Some(s) => *s = c.clone(),
+                    None if saved.is_some() => deleted = true,
+                    None => list.push(c.clone()),
+                }
+                !deleted
+            })?;
+            if deleted {
+                return Err(ApiError::not_found(t!("connessione inesistente: è stata eliminata?", "no such connection: was it deleted?")));
             }
-            super::store(user, &list)?;
             reply(out, &json!({ "conn": c.public() }))
         }
         "conns/delete" => {
             post(req)?;
             let body: Value = req.json()?;
             let id = body["id"].as_str().unwrap_or_default();
-            list.retain(|c| c.id != id);
-            super::store(user, &list)?;
+            super::change(user, |list| {
+                let before = list.len();
+                list.retain(|c| c.id != id);
+                list.len() != before
+            })?;
             reply(out, &json!({ "ok": true }))
         }
         "conns/order" => {
             post(req)?;
             let ids: Vec<String> = req.json()?;
-            list.sort_by_key(|c| ids.iter().position(|i| *i == c.id).unwrap_or(usize::MAX));
-            super::store(user, &list)?;
+            super::change(user, |list| {
+                list.sort_by_key(|c| ids.iter().position(|i| *i == c.id).unwrap_or(usize::MAX));
+                true
+            })?;
             reply(out, &json!({ "ok": true }))
         }
         "conns/test" => {
@@ -160,9 +173,8 @@ pub fn conns(req: &Request, out: &mut impl Write, user: &str) -> Result<(), ApiE
             let saved = list.iter().find(|c| c.id == edit.id && !edit.id.is_empty()).cloned();
             let mut c = with_key(user, edit.apply(saved.as_ref())?);
             // a saved server whose key is not known yet (out of reach when saved) learns it now
-            if let Some(i) = list.iter().position(|s| s.id == c.id && !c.id.is_empty() && s.host_key.is_empty()) {
+            if list.iter().any(|s| s.id == c.id && !c.id.is_empty() && s.host_key.is_empty()) {
                 let _ = super::pin_host_key(user, &mut c);
-                list[i].host_key = c.host_key.clone();
             }
             let start = std::time::Instant::now();
             let (fs, home, host_key) = match c.kind {

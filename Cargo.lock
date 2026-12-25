@@ -3144,7 +3144,7 @@ dependencies = [
 
 [[package]]
 name = "synofile"
-version = "0.9.29"
+version = "0.9.30"
 dependencies = [
  "aes-gcm 0.10.3",
  "crc32fast",

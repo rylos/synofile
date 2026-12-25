@@ -241,6 +241,7 @@ impl Fs for Sftp {
         let len = meta.size.unwrap_or(0);
         let file = self.rt.block_on(self.sftp.open(p.clone())).map_err(map)?;
         let mut r = SftpFile::new(self, file, len);
+        r.mtime = meta.mtime.unwrap_or(0).into();
         // more handles only for a file worth reading ahead
         if len > BLOCK as u64 {
             for _ in 1..AHEAD {
@@ -336,6 +337,8 @@ struct SftpFile {
     link: Link,
     file: Option<RFile>,
     len: u64,
+    /// reading: its date, in seconds
+    mtime: i64,
     /// reading: more handles on the same file, each fetching its block
     spare: Vec<RFile>,
     pos: u64,
@@ -345,7 +348,7 @@ struct SftpFile {
 
 impl SftpFile {
     fn new(on: &Sftp, file: RFile, len: u64) -> Self {
-        Self { rt: Arc::clone(&on.rt), sftp: Arc::clone(&on.sftp), link: Arc::clone(&on.link), file: Some(file), len, spare: Vec::new(), pos: 0, ahead: Vec::new(), ahead_at: 0 }
+        Self { rt: Arc::clone(&on.rt), sftp: Arc::clone(&on.sftp), link: Arc::clone(&on.link), file: Some(file), len, mtime: 0, spare: Vec::new(), pos: 0, ahead: Vec::new(), ahead_at: 0 }
     }
 
     fn file(&mut self) -> io::Result<&mut RFile> {
@@ -485,6 +488,9 @@ impl Write for SftpFile {
 impl Reader for SftpFile {
     fn len(&self) -> u64 {
         self.len
+    }
+    fn modified(&self) -> i64 {
+        self.mtime * 10_000_000
     }
 }
 

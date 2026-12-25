@@ -4,9 +4,9 @@
 import { api } from "./api.js";
 import { prefs, save } from "./prefs.js";
 import { t, count, LOCALE } from "./i18n.js";
-import { esc, size, sizeParts, ezaDate, relative, dateTime, duration, shortDuration, modeString, collator, joinPath, parentOf, baseName, int, isDirLike } from "./format.js";
+import { esc, size, sizeParts, ezaDate, relative, dateTime, noDate, duration, shortDuration, modeString, collator, joinPath, parentOf, baseName, int, isDirLike } from "./format.js";
 import { svg, iconHTML, glyph, colorClass, kindLabel, previewKind, shareGlyph, isDsmFolder } from "./icons.js";
-import { pickIcon } from "./iconpick.js";
+import { pickIcon, renamer } from "./iconpick.js";
 import { h, $, errorToast, toast, copyText, dialog, openMenu } from "./ui.js";
 import { fuzzy, highlight } from "./fuzzy.js";
 import { isHeic, HEIC_LIMIT, fillHeic } from "./heic.js";
@@ -151,6 +151,7 @@ function groupOf(by, e) {
     const month = new Date(start.getFullYear(), start.getMonth(), 1).getTime() / 1000;
     const year = new Date(start.getFullYear(), 0, 1).getTime() / 1000;
     const m = e.mtime;
+    if (noDate(m)) return { key: "7", label: "-" };
     if (m >= today + DAY) return { key: "0", label: t("Nel futuro") };
     if (m >= today) return { key: "1", label: t("Oggi") };
     if (m >= today - DAY) return { key: "2", label: t("Ieri") };
@@ -838,14 +839,7 @@ export class Pane {
   /** After renames ([old path, new name], in the order done): the opened folders and the
    * selection follow the new paths, those under a renamed folder too. */
   renamedPaths(done) {
-    const move = (p) => {
-      for (const [from, name] of done) {
-        const to = joinPath(parentOf(from), name);
-        if (p === from) p = to;
-        else if (p.startsWith(from + "/")) p = to + p.slice(from.length);
-      }
-      return p;
-    };
+    const move = renamer(done);
     if (this.tree.size) this.tree = new Map([...this.tree].map(([p, v]) => [move(p), v]));
     this.sel = new Set([...this.sel].map(move));
   }
@@ -1050,13 +1044,32 @@ export class Pane {
     this.render();
   }
 
+  /** Where Shift extends the selection from: an item, not a row, as the list changes under
+   * it. One that is no longer in the list leaves its place to the cursor. */
+  get anchor() {
+    if (this.anchorPath !== undefined) {
+      if (this.visible[this.anchorRow]?.path === this.anchorPath) return this.anchorRow;
+      const i = this.visible.findIndex((e) => e.path === this.anchorPath);
+      if (i >= 0) return (this.anchorRow = i);
+    }
+    return Math.max(0, Math.min(this.cursor, this.visible.length - 1));
+  }
+
+  set anchor(i) {
+    this.anchorRow = i;
+    this.anchorPath = this.visible?.[i]?.path;
+  }
+
   moveCursor(to, { extend = false, toggle = false } = {}) {
     if (!this.visible.length) return;
     to = Math.max(0, Math.min(this.visible.length - 1, to));
+    // before the cursor moves: it may stand for the anchor, which then holds
+    const from = this.anchor;
     this.cursor = to;
     this.cursorShown = true;
     if (extend) {
-      const [a, b] = [Math.min(this.anchor, to), Math.max(this.anchor, to)];
+      this.anchor = from;
+      const [a, b] = [Math.min(from, to), Math.max(from, to)];
       this.sel = new Set(this.visible.slice(a, b + 1).map((e) => e.path));
     } else if (!toggle) {
       this.anchor = to;

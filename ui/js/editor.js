@@ -359,6 +359,8 @@ class Editor {
 
   /** A question on the message line; resolves the key or the text typed. */
   prompt(label, { value = "", keys = null, onInput = null } = {}) {
+    // one question at a time: the one waiting is given up (Close pressed twice)
+    this.giveUp?.();
     this.asking = true;
     return new Promise((done) => {
       this.info.className = "ed-info";
@@ -366,6 +368,7 @@ class Editor {
       const input = this.info.querySelector("input");
       const finish = (v) => {
         this.asking = false;
+        this.giveUp = null;
         this.info.removeEventListener("keydown", onKey, true);
         this.message("");
         this.view.focus();
@@ -382,6 +385,7 @@ class Editor {
         if (e.key === "Enter") e.preventDefault(), finish({ text: input.value, back: e.shiftKey });
       };
       this.info.addEventListener("keydown", onKey, true);
+      this.giveUp = () => finish(null);
       if (input) {
         input.value = value;
         input.select();
@@ -500,7 +504,23 @@ class Editor {
     this.view.focus();
   }
 
-  async save(force = false) {
+  /** Saves, one save at a time: asked again during a slow one, it would take the first for
+   * somebody else's change. */
+  save() {
+    const before = this.saving;
+    const run = (async () => {
+      const first = await before;
+      // nothing typed since the one just made, or it did not go through
+      if (before && (!first || !this.modified())) return first;
+      return this.write();
+    })();
+    this.saving = run;
+    return run.finally(() => {
+      if (this.saving === run) this.saving = null;
+    });
+  }
+
+  async write(force = false) {
     if (this.readOnly) return this.message(t("Sola lettura: non hai il permesso di scrivere questo file"), true);
     const doc = this.view.state.doc;
     let text = doc.toString();
@@ -518,7 +538,7 @@ class Editor {
     } catch (e) {
       if (e.status === 409 && !force) {
         const k = await this.prompt(t("{e}. Sovrascriverlo? (s, n)", { e: e.message }), { keys: ["s", "y", "n"] });
-        if (k === "s" || k === "y") return this.save(true);
+        if (k === "s" || k === "y") return this.write(true);
         this.message(t("Non salvato"), true);
         return false;
       }

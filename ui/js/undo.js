@@ -36,8 +36,8 @@ export function recordRename(pairs, label) {
     run: async () => {
       // all back at once: swaps and shifts of names undo as they were done
       // the other way round: a folder takes its name back before what is inside it
-      const { errors } = await renameMany(done, { shallowFirst: true });
-      app.renamedPaths(done);
+      const { done: back, errors } = await renameMany(done, { shallowFirst: true });
+      app.renamedPaths(back);
       app.refreshFolders([...new Set(done.map(([p]) => parentOf(p)))]);
       if (errors.length) throw new Error(errors.join("; "));
     },

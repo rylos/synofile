@@ -445,6 +445,9 @@ impl Reader for SmbFile {
     fn len(&self) -> u64 {
         self.len
     }
+    fn modified(&self) -> i64 {
+        self.file.as_ref().map_or(0, |f| (f.modified().assume_utc().unix_timestamp_nanos() / 100) as i64)
+    }
 }
 
 impl Writer for SmbFile {

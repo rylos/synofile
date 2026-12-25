@@ -60,9 +60,13 @@ const month = (i) => {
 };
 const pad = (n) => String(n).padStart(2, "0");
 
+// no date, or one past what a Date holds (a damaged one on the disk): to format it would throw,
+// and the folder would not show at all
+export const noDate = (sec) => !sec || Math.abs(sec) > 8.64e12;
+
 /** eza's date column: "29 ott 21:45" this year, "29 ott  2025" before. */
 export function ezaDate(sec, full = false) {
-  if (!sec) return "-";
+  if (noDate(sec)) return "-";
   const d = new Date(sec * 1000);
   const day = String(d.getDate()).padStart(2, " ");
   // always the year and the time, for whoever wants the whole date at a glance
@@ -73,13 +77,13 @@ export function ezaDate(sec, full = false) {
 }
 
 export function dateTime(sec) {
-  if (!sec) return "-";
+  if (noDate(sec)) return "-";
   const d = new Date(sec * 1000);
   return `${d.getDate()} ${intl().months[d.getMonth()]} ${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 export function relative(sec, full = false) {
-  if (!sec) return "-";
+  if (noDate(sec)) return "-";
   const diff = Date.now() / 1000 - sec;
   if (diff < 60) return t("adesso");
   if (diff < 3600) return t("{n} min fa", { n: Math.floor(diff / 60) });

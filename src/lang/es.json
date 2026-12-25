@@ -122,5 +122,12 @@
  "non dentro un archivio": "no dentro de un archivo comprimido",
  "aspetta un trasferimento che sta usando gli stessi file": "espera a una transferencia que está usando los mismos archivos",
  "l'originale e la copia non sono più uguali: l'originale resta dov'è": "el original y la copia ya no son iguales: el original se queda donde está",
- "i trasferimenti che usano gli stessi file restano nel loro ordine": "las transferencias que usan los mismos archivos mantienen su orden"
+ "i trasferimenti che usano gli stessi file restano nel loro ordine": "las transferencias que usan los mismos archivos mantienen su orden",
+ "copiato, ma il file di prima non si cancella e resta come «{}»: {}": "copiado, pero el archivo anterior no se puede eliminar y queda como «{}»: {}",
+ "il nome non è testo valido (UTF-8): non si può copiare su un server": "el nombre no es texto válido (UTF-8): no se puede copiar a un servidor",
+ "il server non risponde più: {}": "el servidor ya no responde: {}",
+ "l'elenco delle connessioni non si legge: {}": "no se puede leer la lista de conexiones: {}",
+ "l'originale è cambiato durante lo spostamento: resta dov'è": "el original cambió mientras se movía: se queda donde está",
+ "non sostituito, e il file di prima è rimasto con il nome «{}»: {}": "no sustituido, y el archivo anterior ha quedado con el nombre «{}»: {}",
+ "è già in questa cartella, raggiunta per un'altra via: non spostato": "ya está en esta carpeta, a la que se llega por otro camino: no movido"
 }

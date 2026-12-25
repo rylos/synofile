@@ -530,14 +530,23 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                     }
                     let (user, mut info) = (job.user.clone(), job.view.info.clone());
                     info.again = again;
-                    list.remove(index);
+                    let old = list.remove(index);
                     drop(list);
                     // the connections as saved now: a job back from the
                     // journal has no secrets, and a password may have changed
                     if !spec.remotes.is_empty() {
                         spec.remotes = crate::remote::with_secrets(&user.name, &spec.remotes);
                     }
-                    return handle(Request::Submit { user, spec: Box::new(spec), info }, jobs, new_id);
+                    let answer = handle(Request::Submit { user, spec: Box::new(spec), info }, jobs, new_id);
+                    // refused: still there for another Retry
+                    if answer.get("error").is_some()
+                        && let Some(old) = old
+                    {
+                        let mut list = jobs.lock().unwrap();
+                        let at = index.min(list.len());
+                        list.insert(at, old);
+                    }
+                    return answer;
                 }
                 "dismiss" if job.view.state.finished() => {
                     list.remove(index);
@@ -644,16 +653,36 @@ fn blocker(list: &VecDeque<Job>, i: usize) -> Option<(usize, bool)> {
     if let Some((k, _)) = ahead().find(|(_, j)| me.uses.needs(&j.uses)) {
         return Some((k, true));
     }
+    // a clean-up removes every temporary file in its destination
+    let swept = |j: &Job| j.cleaning && matches!((&j.view.info.dest, &me.view.info.dest), (Some(a), Some(b)) if overlaps(a, b));
+    if let Some(k) = list.iter().position(swept) {
+        return Some((k, true));
+    }
     if me.force {
         return None;
     }
-    // one that waits for an answer leaves its disks idle
-    if let Some((k, _)) = ahead().find(|(_, j)| j.view.state != State::Conflict && me.uses.shares(&j.uses)) {
+    // one that waits for an answer leaves its disks idle, and so does one queued behind its files
+    let halted = halted(list);
+    if let Some((k, _)) = ahead().find(|(k, j)| !halted[*k] && me.uses.shares(&j.uses)) {
         return Some((k, false));
     }
     let mut busy = ahead().filter(|(_, j)| running(j));
     let first = busy.next();
     (busy.count() + 1 >= MAX_PARALLEL).then(|| first.map(|(k, _)| (k, false))).flatten()
+}
+
+/// The jobs that move nothing until the user answers: those asking, and those
+/// queued behind the files of one of them.
+fn halted(list: &VecDeque<Job>) -> Vec<bool> {
+    let mut out: Vec<bool> = list.iter().map(|j| j.view.state == State::Conflict).collect();
+    if out.contains(&true) {
+        for i in 0..list.len() {
+            if list[i].view.state == State::Queued {
+                out[i] = (0..list.len()).any(|k| k != i && out[k] && (k < i || list[k].view.state == State::Conflict) && list[i].uses.needs(&list[k].uses));
+            }
+        }
+    }
+    out
 }
 
 /// Starts the queued jobs that wait for nothing, and notes what the others
@@ -761,6 +790,9 @@ fn follow(jobs: &Jobs, id: u64, stdout: std::process::ChildStdout) {
                 job.view.progress = p;
                 job.sample(false);
             }
+            // asked while a rule for all of them was on its way: the worker takes the
+            // rule and goes on (`ask_info`)
+            Event::Conflict(_) if job.view.policy != Policy::Ask => {}
             Event::Conflict(c) => {
                 job.view.conflict = Some(c);
                 if job.view.state == State::Running {
@@ -812,14 +844,17 @@ fn follow(jobs: &Jobs, id: u64, stdout: std::process::ChildStdout) {
     }
     if !done {
         let mut cleanup = None;
+        // looked at with the table free: a disk of the network may not answer
+        let spec = jobs.lock().unwrap().iter().find(|j| j.view.id == id).map(|j| j.spec.clone());
+        let why = spec.as_ref().map(stop_reason).unwrap_or_default();
+        let reachable = spec.is_some_and(|s| s.dest.is_some_and(|d| crate::remote::is_remote(&d) || d.exists()));
         {
             let mut list = jobs.lock().unwrap();
             if let Some(job) = list.iter_mut().find(|j| j.view.id == id) {
                 job.sample(true);
-                job.view.msg = stop_reason(&job.spec);
+                job.view.msg = why;
                 // like a job a restart cut short: its leftovers cleaned, Retry offered
                 job.view.interrupted = true;
-                let reachable = job.spec.dest.as_ref().is_some_and(|d| crate::remote::is_remote(d) || d.exists());
                 if job.spec.op != Op::Delete && reachable {
                     let mut clean = job.spec.clone();
                     clean.op = Op::Cleanup;
@@ -959,7 +994,10 @@ fn recover(jobs: &Jobs) {
         if let Some(job) = list.iter_mut().find(|j| j.view.id == id) {
             job.cleaning = false;
         }
+        drop(list);
         let _ = std::fs::remove_file(journal_path(id));
+        // those that waited for it
+        schedule(jobs);
     }
 }
 
@@ -1085,8 +1123,16 @@ mod tests {
         list[0].view.state = State::Conflict;
         assert_eq!(blocker(&list, 1), None);
         assert_eq!(blocker(&list, 3), Some((0, true)));
+        // one queued behind its files moves nothing either: the next goes past both
+        list.push_back(job(6, "a", "copy", "/:s2/x/f", Some("/:s5/y")));
+        list.push_back(job(7, "a", "copy", "/:s5/k", Some("/:s6/y")));
+        assert_eq!(blocker(&list, 5), Some((0, true)));
+        assert_eq!(blocker(&list, 6), None);
         list[0].view.state = State::Done;
         assert_eq!(blocker(&list, 3), None);
+        // nothing starts where a clean-up is removing the temporary files
+        (list[0].cleaning, list[0].view.info.dest, list[3].view.info.dest) = (true, Some("/d".into()), Some("/d/e".into()));
+        assert_eq!(blocker(&list, 3), Some((0, true)));
     }
 
     #[test]

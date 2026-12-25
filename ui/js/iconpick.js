@@ -5,7 +5,7 @@
 
 import { prefs, save } from "./prefs.js";
 import { t } from "./i18n.js";
-import { esc, baseName } from "./format.js";
+import { esc, baseName, parentOf } from "./format.js";
 import { h } from "./ui.js";
 import { ICON_CHOICES, ICON_COLORS, folderIcon, autoFolderGlyph } from "./icons.js";
 
@@ -114,6 +114,37 @@ export function pickIcon(at, path) {
   current = { close };
 }
 
+
+/**
+ * Where a path is after the renames `done` ([old path, new name], folder by folder in the order
+ * done), as a function of it: those of one folder take place all at once (names swapped,
+ * numbers shifted by one).
+ */
+export function renamer(done) {
+  const dirs = [];
+  for (const [from, name] of done) {
+    const dir = parentOf(from);
+    if (dirs.at(-1)?.dir !== dir) dirs.push({ dir, base: dir === "/" ? "/" : dir + "/", names: new Map() });
+    dirs.at(-1).names.set(baseName(from), name);
+  }
+  return (p) => {
+    for (const { base, names } of dirs) {
+      if (!p.startsWith(base)) continue;
+      const end = p.indexOf("/", base.length);
+      const name = names.get(p.slice(base.length, end < 0 ? undefined : end));
+      if (name !== undefined) p = base + name + (end < 0 ? "" : p.slice(end));
+    }
+    return p;
+  };
+}
+
+/** Items renamed together (`done`, as for `renamer`): the icons of the folders follow. */
+export function renameFolderIcons(done) {
+  const r = rules();
+  const to = renamer(done);
+  if (!Object.keys(r.paths).some((p) => to(p) !== p)) return;
+  save({ folderIcons: { ...r, paths: Object.fromEntries(Object.entries(r.paths).map(([p, icon]) => [to(p), icon])) } });
+}
 
 /** A folder renamed or moved: the icons given to it, and below it, follow. */
 export function moveFolderIcons(from, to) {

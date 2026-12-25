@@ -6,12 +6,13 @@
 //! Paths stay `PathBuf`s; a remote one is `/:<id>/…` and goes to its
 //! connection.
 
+use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use super::{CHUNK, Cancelled, ConflictInfo, Decision, Engine, FileState, Op, Pair, Policy, Seen, Side, Step, hold, in_use, part_name};
+use super::{CHUNK, Cancelled, ConflictInfo, Decision, Engine, FileState, Leaving, Op, Pair, Policy, Seen, Side, Step, hold, in_use, part_name};
 use crate::fsops::describe;
 use crate::remote::{self, Fs};
 
@@ -82,6 +83,22 @@ impl End {
         }
     }
 
+    /// Whether `e`, met at `path`, means the server is out of reach: it does
+    /// not answer about the folder of `path` either.
+    fn gone(&self, path: &Path, e: &io::Error) -> bool {
+        let End::Remote(fs) = self else { return false };
+        if !suspicious(e) {
+            return false;
+        }
+        let mut dir = parts(path);
+        // below the share, or a server's first folder: both ask the server
+        if dir.len() > 2 {
+            dir.pop();
+        }
+        let asked = if dir.len() < 2 { fs.list(&dir).map(drop) } else { fs.stat(&dir).map(drop) };
+        asked.is_err_and(|e| suspicious(&e))
+    }
+
     fn is_remote(&self) -> bool {
         matches!(self, End::Remote(_))
     }
@@ -89,14 +106,44 @@ impl End {
     /// The items of a folder, sorted by name.
     fn list(&self, p: &Path) -> io::Result<Vec<(String, Meta)>> {
         let mut items: Vec<(String, Meta)> = match self {
-            End::Local => fs::read_dir(p)?
-                .flatten()
-                .filter_map(|e| Some((e.file_name().into_string().ok()?, local_meta(&e.metadata().ok()?))))
-                .collect(),
+            End::Local => {
+                let mut out = Vec::new();
+                for e in fs::read_dir(p)? {
+                    let e = e?;
+                    // a name that is not UTF-8 cannot go to a server: said by `r_dir`
+                    let Ok(name) = e.file_name().into_string() else { continue };
+                    match e.metadata() {
+                        Ok(m) => out.push((name, local_meta(&m))),
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                out
+            }
             End::Remote(fs) => fs.list(&parts(p))?.iter().map(|e| (e.name.clone(), remote_meta(e))).collect(),
         };
         items.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(items)
+    }
+
+    /// A file open for reading; of one on a server, also its size and date as
+    /// `seen` gives them.
+    fn reader_seen(&self, p: &Path) -> io::Result<(Box<dyn Read>, Option<Stamp>)> {
+        Ok(match self {
+            End::Local => (self.reader(p)?, None),
+            End::Remote(fs) => {
+                let r = fs.reader(&parts(p))?;
+                let at = r.modified();
+                let seen = Seen { size: r.len(), mtime: at.div_euclid(10_000_000) };
+                (Box::new(r), Some((seen, at.rem_euclid(10_000_000))))
+            }
+        })
+    }
+
+    /// Size and date of a file on a server, the date's fraction of a second
+    /// apart: asked by opening it, as the listing `stat` reads may be late.
+    fn seen(&self, p: &Path) -> io::Result<Option<Stamp>> {
+        Ok(self.reader_seen(p)?.1)
     }
 
     fn reader(&self, p: &Path) -> io::Result<Box<dyn Read>> {
@@ -198,14 +245,65 @@ impl Write for LocalWriter {
 
 impl remote::Writer for LocalWriter {
     fn finish(self: Box<Self>) -> io::Result<()> {
+        super::start_writing(&self.0);
         Ok(())
     }
 }
+
+/// Size and date of a file on a server when it was opened, the date's fraction
+/// of a second apart.
+type Stamp = (Seen, i64);
 
 /// The two sides of a transfer.
 struct Ends {
     src: End,
     dst: End,
+    /// a move inside one server, which renamed so far
+    renames: Cell<bool>,
+    /// the server of the originals was found out of reach
+    gone: Cell<bool>,
+}
+
+/// The original of `item` goes, on either side.
+fn r_leave(ends: &Ends, item: &Leaving) -> io::Result<()> {
+    match ends.src {
+        End::Local => super::leave(item),
+        End::Remote(_) => {
+            // out of reach: not asked again for each of the others
+            if ends.gone.get() {
+                return Err(io::Error::from(io::ErrorKind::NotConnected));
+            }
+            let result = r_leave_remote(&ends.src, item);
+            if let Err(e) = &result
+                && ends.src.gone(&item.src, e)
+            {
+                ends.gone.set(true);
+            }
+            result
+        }
+    }
+}
+
+fn r_leave_remote(src: &End, item: &Leaving) -> io::Result<()> {
+    if !item.dir {
+        match src.seen(&item.src) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+            Ok(now) if now != item.nsec.map(|n| (item.seen, n)) => return Err(super::changed()),
+            Ok(_) => {}
+        }
+    }
+    src.remove(&item.src, item.dir)
+}
+
+/// Whether an error may be the connection's rather than the server's answer
+/// about an item: what the clients cannot name comes as `Other`.
+fn suspicious(e: &io::Error) -> bool {
+    use io::ErrorKind as K;
+    matches!(
+        e.kind(),
+        K::Other | K::TimedOut | K::ConnectionReset | K::ConnectionAborted | K::ConnectionRefused | K::NotConnected | K::BrokenPipe | K::UnexpectedEof | K::HostUnreachable | K::NetworkUnreachable
+    )
 }
 
 impl Engine {
@@ -236,6 +334,13 @@ impl Engine {
         }
     }
 
+    /// Stops the job: a server is out of reach, the next items would only wait
+    /// for it one by one. `Cancelled` carries it up; the job ends failed.
+    fn lost(&mut self, e: &io::Error) -> Cancelled {
+        self.fatal = Some(t!("il server non risponde più: {}", "the server no longer answers: {}", describe(e)));
+        Cancelled
+    }
+
     fn r_transfer(&mut self) -> Step<()> {
         let Some(dest) = self.spec.dest.clone() else {
             self.fatal = Some(t!("manca la destinazione", "no destination"));
@@ -247,7 +352,9 @@ impl Engine {
         let Some(first) = sources.first() else { return Ok(()) };
         let Some(src) = self.connect(first) else { return Ok(()) };
         let Some(dst) = self.connect(&dest) else { return Ok(()) };
-        let ends = Ends { src, dst };
+        // a move inside one server is a rename where the server can
+        let same_server = moving && remote::is_remote(&dest) && remote::split_path(first).map(|x| x.0) == remote::split_path(&dest).map(|x| x.0);
+        let ends = Ends { src, dst, renames: Cell::new(same_server), gone: Cell::new(false) };
 
         match ends.dst.stat(&dest) {
             Ok(m) if m.dir => {}
@@ -270,10 +377,8 @@ impl Engine {
         if !self.spec.pairs.is_empty() {
             return self.r_second_try(&ends, &dest);
         }
-        // a move inside one server is a rename where the server can
-        let same_server = remote::split_path(&sources[0]).map(|x| x.0) == remote::split_path(&dest).map(|x| x.0) && remote::is_remote(&dest);
         let mut slow = Vec::new();
-        if moving && same_server {
+        if same_server {
             self.p.phase = "move".into();
             self.p.method = "rename".into();
             self.p.files_total = sources.len() as u64;
@@ -281,6 +386,12 @@ impl Engine {
                 self.checkpoint()?;
                 let Some(name) = s.file_name() else { continue };
                 let target = dest.join(name);
+                // there already: "overwrite" would remove the only copy
+                if s == target {
+                    self.p.skipped += 1;
+                    self.p.files_done += 1;
+                    continue;
+                }
                 self.p.current = self.display(&s);
                 match ends.dst.rename(&s, &target) {
                     Ok(()) => {
@@ -289,6 +400,7 @@ impl Engine {
                         self.files.add(&s, self.display(&s), 0);
                         self.files.set(&s, FileState::Done, "");
                     }
+                    Err(e) if ends.dst.gone(&s, &e) => return Err(self.lost(&e)),
                     Err(_) => slow.push(s),
                 }
             }
@@ -313,10 +425,14 @@ impl Engine {
             }
             Ok(())
         })();
+        self.let_go(&|item| r_leave(&ends, item));
         if result.is_err() {
             // the folders this job made and left empty go; remove_dir keeps the others
             for d in std::mem::take(&mut self.made_dirs).iter().rev() {
-                let _ = ends.dst.remove(d, true);
+                // a server out of reach is not asked for each of them
+                if ends.dst.remove(d, true).is_err_and(|e| ends.dst.gone(d, &e)) {
+                    break;
+                }
             }
         }
         self.p.current.clear();
@@ -326,6 +442,11 @@ impl Engine {
     }
 
     fn r_room(&mut self, ends: &Ends, dest: &Path) -> bool {
+        // renamed inside one share: no data to make room for
+        let share = |p: &Path| parts(p).into_iter().next();
+        if ends.renames.get() && self.spec.sources.iter().all(|s| share(s) == share(dest)) {
+            return true;
+        }
         match ends.dst.space(dest) {
             Some((free, _)) if free < self.p.bytes_total => {
                 self.fatal = Some(t!("spazio insufficiente: servono {}, liberi {}", "not enough space: {} needed, {} free", super::human(self.p.bytes_total), super::human(free)));
@@ -347,9 +468,12 @@ impl Engine {
         self.p.files_total += kept.len() as u64;
         self.p.phase = if moving { "move" } else { "copy" }.into();
         self.p.method = "copy".into();
-        for p in pairs {
-            let (Some(dir), Some(name)) = (p.dst.parent(), p.dst.file_name().and_then(|n| n.to_str())) else { continue };
+        let result: Step<()> = pairs.iter().try_for_each(|p| {
+            let (Some(dir), Some(name)) = (p.dst.parent(), p.dst.file_name().and_then(|n| n.to_str())) else { return Ok(()) };
             if let Err(e) = ends.dst.mkdirs(dir, dest) {
+                if ends.dst.gone(dir, &e) {
+                    return Err(self.lost(&e));
+                }
                 self.error(&p.src, &e);
                 self.try_again(&p.src, &p.dst, None);
                 self.files.set(&p.src, FileState::Failed, &self.last_error);
@@ -359,16 +483,26 @@ impl Engine {
                     Ok(m) => self.r_skip(m),
                     Err(_) => {}
                 }
-                continue;
+                return Ok(());
             }
             let top = self.spec.roots.contains(&p.src);
-            self.r_item(ends, &p.src, None, dir, name, moving, top)?;
-        }
+            self.r_item(ends, &p.src, None, dir, name, moving, top)
+        });
+        self.let_go(&|item| r_leave(ends, item));
+        result?;
         for p in kept {
             self.checkpoint()?;
             self.p.current = self.display(&p.src);
             let sides = ends.src.stat(&p.src).ok().zip(ends.dst.stat(&p.dst).ok());
-            let same = sides.is_some_and(|(a, b)| a.file && b.file && p.copied == Some(Seen { size: a.size, mtime: a.mtime }) && a.size == b.size);
+            let same = sides.is_some_and(|(a, b)| {
+                let now = match ends.src.seen(&p.src) {
+                    _ if !a.file || !b.file => return false,
+                    Ok(Some((now, _))) => now,
+                    Ok(None) => Seen { size: a.size, mtime: a.mtime },
+                    Err(_) => return false,
+                };
+                p.copied == Some(now) && now.size == b.size
+            });
             self.remove_kept(&p, same, |p| ends.src.remove(p, false));
         }
         if moving {
@@ -391,7 +525,12 @@ impl Engine {
                 self.checkpoint()?;
             }
             let top = meta.is_none();
-            let Some(meta) = meta.or_else(|| ends.src.stat(&path).ok()) else { continue };
+            let meta = match meta.map_or_else(|| ends.src.stat(&path), Ok) {
+                Ok(meta) => meta,
+                Err(e) if ends.src.gone(&path, &e) => return Err(self.lost(&e)),
+                // said when its turn comes (`r_item`)
+                Err(_) => continue,
+            };
             if linked(&ends.src, &path, meta, top, self.spec.op == Op::Move) {
                 // not gone into: one item, refused when its turn comes (`r_item`)
                 self.p.files_total += 1;
@@ -399,8 +538,11 @@ impl Engine {
             } else if meta.dir {
                 self.p.dirs += 1;
                 self.files.add_dir(&path);
-                if let Ok(items) = ends.src.list(&path) {
-                    stack.extend(items.into_iter().rev().map(|(n, m)| (path.join(n), Some(m))));
+                match ends.src.list(&path) {
+                    Ok(items) => stack.extend(items.into_iter().rev().map(|(n, m)| (path.join(n), Some(m)))),
+                    Err(e) if ends.src.gone(&path, &e) => return Err(self.lost(&e)),
+                    // said when its turn comes (`r_dir`)
+                    Err(_) => {}
                 }
             } else {
                 self.p.files_total += 1;
@@ -416,6 +558,9 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     fn r_item(&mut self, ends: &Ends, src: &Path, meta: Option<Meta>, dest_dir: &Path, name: &str, moving: bool, top: bool) -> Step<()> {
         self.checkpoint()?;
+        if self.leave_due() {
+            self.let_go(&|item| r_leave(ends, item));
+        }
         let (mark, out) = self.begin(src);
         if out {
             if let Some(m) = meta.or_else(|| ends.src.stat(src).ok()) {
@@ -432,19 +577,29 @@ impl Engine {
     fn r_item_in(&mut self, ends: &Ends, src: &Path, meta: Option<Meta>, dest_dir: &Path, name: &str, moving: bool, top: bool) -> Step<()> {
         let meta = match meta.map(Ok).unwrap_or_else(|| ends.src.stat(src)) {
             Ok(m) => m,
+            Err(e) if ends.src.gone(src, &e) => return Err(self.lost(&e)),
             Err(e) => {
                 self.error(src, &e);
                 return Ok(());
             }
         };
         let mut target = dest_dir.join(name);
+        if moving && target == src {
+            // there already: replaced and then removed as the original, nothing would be left
+            if meta.dir { self.r_skip_tree(ends, src) } else { self.r_skip(meta) }
+            return Ok(());
+        }
         if top && !moving && target == src {
             target = ends.dst.unique(dest_dir, name, &t!(" - Copia", " - Copy"));
         }
         self.p.current = self.display(src);
         self.p.current_size = meta.size;
         self.p.current_done = 0;
-        let existing = ends.dst.stat(&target).ok();
+        let existing = match ends.dst.stat(&target) {
+            Ok(m) => Some(m),
+            Err(e) if ends.dst.gone(&target, &e) => return Err(self.lost(&e)),
+            Err(_) => None,
+        };
         if meta.dir {
             // a link to a folder inside the tree may lead back above itself (a copy without
             // end), and a move removes what it copied: through a link that would empty the
@@ -464,6 +619,10 @@ impl Engine {
         }
         let mut replace = false;
         if let Some(old) = existing {
+            // the answer may take hours: what moved so far is over with first
+            if self.policy() == Policy::Ask {
+                self.let_go(&|item| r_leave(ends, item));
+            }
             match self.r_decide(ends, src, meta, &target, old)? {
                 Decision::Skip => {
                     self.r_skip(meta);
@@ -480,16 +639,44 @@ impl Engine {
                 }
             }
         }
+        // inside one server, into a folder already there: a rename too, no data back and forth
+        if moving && !replace && ends.renames.get() {
+            match ends.dst.rename(src, &target) {
+                Ok(()) => {
+                    self.p.method = "rename".into();
+                    self.p.instant += 1;
+                    self.p.files_done += 1;
+                    self.free(meta.size);
+                    self.unverified(meta.size);
+                    return Ok(());
+                }
+                Err(e) if ends.dst.gone(src, &e) => return Err(self.lost(&e)),
+                // not between these two places (another share, another disk): copied
+                Err(_) => ends.renames.set(false),
+            }
+        }
+        self.p.method = "copy".into();
+        let nsec = if moving && !ends.src.is_remote() { fs::symlink_metadata(src).ok().map(|m| m.mtime_nsec()) } else { None };
         match self.r_file(ends, src, meta, &target, replace) {
-            Ok(()) => {
+            Ok(opened) => {
                 self.p.files_done += 1;
-                if moving
-                    && let Err(e) = ends.src.remove(src, false) {
-                        self.kept = Some((target, Seen { size: meta.size, mtime: meta.mtime }));
-                        self.error_msg(src, t!("copiato, ma l'originale non si cancella: {}", "copied, but the original cannot be deleted: {}", describe(&e)));
+                if moving {
+                    let (seen, nsec) = match opened {
+                        Some((seen, part)) => (seen, Some(part)),
+                        None => (Seen { size: meta.size, mtime: meta.mtime }, nsec),
+                    };
+                    let item = Leaving { src: src.to_path_buf(), target, dir: false, seen, nsec };
+                    if ends.dst.is_remote() {
+                        // the server confirmed the file when it was closed
+                        let result = r_leave(ends, &item);
+                        self.left(&item, result);
+                    } else {
+                        self.leave_later(item);
                     }
+                }
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(Cancelled),
+            Err(e) if ends.src.gone(src, &e) || ends.dst.gone(&target, &e) => return Err(self.lost(&e)),
             Err(e) => {
                 self.error(src, &e);
                 self.p.files_done += 1;
@@ -545,6 +732,9 @@ impl Engine {
         let created = ends.dst.stat(&target).is_err();
         if created {
             if let Err(e) = ends.dst.mkdir(&target) {
+                if ends.dst.gone(&target, &e) {
+                    return Err(self.lost(&e));
+                }
                 self.error(src, &e);
                 self.r_skip_tree(ends, src);
                 return Ok(());
@@ -553,11 +743,20 @@ impl Engine {
         }
         let children = match ends.src.list(src) {
             Ok(c) => c,
+            Err(e) if ends.src.gone(src, &e) => return Err(self.lost(&e)),
             Err(e) => {
                 self.error(src, &e);
                 return Ok(());
             }
         };
+        // what cannot be named on a server is said, not dropped
+        if !ends.src.is_remote()
+            && let Ok(items) = fs::read_dir(src)
+        {
+            for name in items.flatten().map(|i| i.file_name()).filter(|n| n.to_str().is_none()) {
+                self.error_msg(&src.join(name), t!("il nome non è testo valido (UTF-8): non si può copiare su un server", "the name is not valid text (UTF-8): it cannot be copied to a server"));
+            }
+        }
         for (name, m) in children {
             self.r_item(ends, &src.join(&name), Some(m), &target, &name, moving, false)?;
         }
@@ -565,8 +764,14 @@ impl Engine {
             ends.dst.set_mtime(&target, meta.mtime);
         }
         if moving {
-            // a skipped or failed child keeps the source folder: that is right
-            let _ = ends.src.remove(src, true);
+            let item = Leaving { src: src.to_path_buf(), target, dir: true, seen: Seen { size: 0, mtime: meta.mtime }, nsec: None };
+            if self.leaving.is_empty() {
+                let result = r_leave(ends, &item);
+                self.left(&item, result);
+            } else {
+                // after the files in it
+                self.leaving.push(item);
+            }
         }
         Ok(())
     }
@@ -605,15 +810,20 @@ impl Engine {
 
     /// Through a hidden temporary name beside the target, renamed into
     /// place when complete.
-    fn r_file(&mut self, ends: &Ends, src: &Path, meta: Meta, target: &Path, replace: bool) -> io::Result<()> {
+    fn r_file(&mut self, ends: &Ends, src: &Path, meta: Meta, target: &Path, replace: bool) -> io::Result<Option<Stamp>> {
         let dir = target.parent().unwrap_or(Path::new("/"));
         let part = dir.join(part_name(target.file_name().unwrap_or_default()));
-        let mut input = ends.src.reader(src)?;
+        let (mut input, opened) = ends.src.reader_seen(src)?;
         // the temporary file another live job holds is that job's, never taken away
         if !ends.dst.is_remote() && in_use(&part) {
             return Err(io::Error::from_raw_os_error(libc::EBUSY));
         }
         let _ = ends.dst.remove(&part, false);
+        // whether the two folders are one, reached by two ways (two connections to a server,
+        // the NAS's own share): the temporary file then shows up beside the original, and to
+        // replace that and then remove it would leave nothing
+        let twin = src.with_file_name(part.file_name().unwrap_or_default());
+        let look = replace && self.spec.op == Op::Move && ends.src.stat(&twin).is_err();
         let mut output = ends.dst.writer(&part)?;
         let result = self.r_fill(&mut input, &mut output);
         drop(input);
@@ -626,15 +836,42 @@ impl Engine {
                 self.r_verify(ends, &part, meta.size, hash)?;
             }
             ends.dst.set_mtime(&part, meta.mtime);
-            if replace {
-                ends.dst.remove(target, false)?;
+            if look {
+                match ends.src.stat(&twin) {
+                    Ok(_) => return Err(io::Error::other(t!("è già in questa cartella, raggiunta per un'altra via: non spostato", "it is in this folder already, reached by another way: not moved"))),
+                    Err(e) if suspicious(&e) => return Err(e),
+                    Err(_) => {}
+                }
             }
-            ends.dst.rename(&part, target)
+            if replace { self.r_replace(ends, &part, target) } else { ends.dst.rename(&part, target) }
         });
         if result.is_err() {
             let _ = ends.dst.remove(&part, false);
         }
-        result
+        result.map(|()| opened)
+    }
+
+    /// Puts the finished `part` in the place of `target`: in one step on the
+    /// NAS, through a hidden name on a server, where a rename never replaces.
+    /// The old file goes only once the new one has its name.
+    fn r_replace(&mut self, ends: &Ends, part: &Path, target: &Path) -> io::Result<()> {
+        if !ends.dst.is_remote() {
+            return fs::rename(part, target);
+        }
+        let aside = target.with_file_name(crate::names::part_os(target.file_name().unwrap_or_default(), "synofile-old"));
+        // left by a copy cut short, the file it stands for being there
+        let _ = ends.dst.remove(&aside, false);
+        ends.dst.rename(target, &aside)?;
+        if let Err(e) = ends.dst.rename(part, target) {
+            return Err(match ends.dst.rename(&aside, target) {
+                Ok(()) => e,
+                Err(_) => io::Error::other(t!("non sostituito, e il file di prima è rimasto con il nome «{}»: {}", "not replaced, and the file that was there is now named “{}”: {}", self.display(&aside), describe(&e))),
+            });
+        }
+        if let Err(e) = ends.dst.remove(&aside, false) {
+            self.error_msg(target, t!("copiato, ma il file di prima non si cancella e resta come «{}»: {}", "copied, but the file that was there cannot be deleted and stays as “{}”: {}", self.display(&aside), describe(&e)));
+        }
+        Ok(())
     }
 
     /// Streams the bytes; with verification on, returns their hash.
@@ -705,13 +942,23 @@ impl Engine {
                 self.checkpoint()?;
             }
             let top = meta.is_none();
-            let Some(meta) = meta.or_else(|| end.stat(&path).ok()) else { continue };
+            let meta = match meta.map_or_else(|| end.stat(&path), Ok) {
+                Ok(meta) => meta,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) if end.gone(&path, &e) => return Err(self.lost(&e)),
+                Err(e) => {
+                    self.error(&path, &e);
+                    self.delete_failed(&path, &mut last);
+                    continue;
+                }
+            };
             // a link to a folder goes as the link it is: what it leads to is not this job's
             let folder = meta.dir && !linked(&end, &path, meta, top, true);
             todo.push((path.clone(), folder, false));
             if folder {
                 match end.list(&path) {
                     Ok(items) => stack.extend(items.into_iter().map(|(n, m)| (path.join(n), Some(m)))),
+                    Err(e) if end.gone(&path, &e) => return Err(self.lost(&e)),
                     Err(e) => {
                         self.error(&path, &e);
                         self.delete_failed(&path, &mut last);
@@ -725,13 +972,213 @@ impl Engine {
         while let Some((path, dir, _)) = todo.pop() {
             self.checkpoint()?;
             self.p.current = self.display(&path);
-            if let Err(e) = end.remove(&path, dir)
-                && !(dir && e.raw_os_error() == Some(libc::ENOTEMPTY)) {
+            match end.remove(&path, dir) {
+                Err(e) if end.gone(&path, &e) => return Err(self.lost(&e)),
+                Err(e) if !(dir && e.raw_os_error() == Some(libc::ENOTEMPTY)) => {
                     self.error(&path, &e);
                     self.delete_failed(&path, &mut last);
                 }
+                _ => {}
+            }
             self.p.files_done += 1;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Condvar, Mutex};
+
+    use super::*;
+    use crate::remote::{Entry, Reader, Writer};
+
+    /// A server in memory: its files (folders are what the paths imply), and
+    /// whether it still answers.
+    #[derive(Clone, Default)]
+    struct Server {
+        disk: Arc<Mutex<BTreeMap<Vec<String>, Vec<u8>>>>,
+        dead: Arc<Mutex<bool>>,
+        stuck: Arc<Mutex<bool>>,
+    }
+
+    struct Out(Server, Vec<String>, Vec<u8>);
+
+    impl Write for Out {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.2.extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Writer for Out {
+        fn finish(self: Box<Self>) -> io::Result<()> {
+            self.0.disk.lock().unwrap().insert(self.1.clone(), self.2.clone());
+            Ok(())
+        }
+    }
+
+    struct In(io::Cursor<Vec<u8>>);
+
+    impl Read for In {
+        fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+            self.0.read(b)
+        }
+    }
+
+    impl io::Seek for In {
+        fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+
+    impl Reader for In {
+        fn len(&self) -> u64 {
+            self.0.get_ref().len() as u64
+        }
+        fn modified(&self) -> i64 {
+            // "edited" stands for a later date, by less than a second
+            if self.0.get_ref().starts_with(b"edit") { 5 } else { 0 }
+        }
+    }
+
+    impl Server {
+        fn up(&self) -> io::Result<()> {
+            if *self.dead.lock().unwrap() { Err(io::Error::other("client disconnected")) } else { Ok(()) }
+        }
+        fn names(&self) -> Vec<String> {
+            self.disk.lock().unwrap().iter().map(|(p, d)| format!("{}={}", p.join("/"), String::from_utf8_lossy(d))).collect()
+        }
+    }
+
+    impl Fs for Server {
+        fn list(&self, dir: &[String]) -> io::Result<Vec<Entry>> {
+            self.up()?;
+            let names: std::collections::BTreeSet<String> = self.disk.lock().unwrap().keys().filter(|p| p.len() > dir.len() && p.starts_with(dir)).map(|p| p[dir.len()].clone()).collect();
+            names.into_iter().map(|n| self.stat(&[dir, &[n]].concat())).collect()
+        }
+        fn stat(&self, path: &[String]) -> io::Result<Entry> {
+            self.up()?;
+            let disk = self.disk.lock().unwrap();
+            let entry = |kind, size| Entry { name: path.last().cloned().unwrap_or_default(), kind, size, mtime: 0, mode: 0, link: false };
+            match disk.get(path) {
+                Some(d) => Ok(entry('f', d.len() as u64)),
+                None if path.len() < 3 && path.last().is_none_or(|n| !n.contains('.')) || disk.keys().any(|p| p.starts_with(path)) => Ok(entry('d', 0)),
+                None => Err(remote::errno(libc::ENOENT)),
+            }
+        }
+        fn reader(&self, path: &[String]) -> io::Result<Box<dyn Reader>> {
+            self.up()?;
+            let data = self.disk.lock().unwrap().get(path).cloned().ok_or_else(|| remote::errno(libc::ENOENT))?;
+            Ok(Box::new(In(io::Cursor::new(data))))
+        }
+        fn writer(&self, path: &[String], _: Option<u64>) -> io::Result<Box<dyn Writer>> {
+            self.up()?;
+            self.disk.lock().unwrap().insert(path.to_vec(), Vec::new());
+            Ok(Box::new(Out(self.clone(), path.to_vec(), Vec::new())))
+        }
+        fn mkdir(&self, _: &[String]) -> io::Result<()> {
+            self.up()
+        }
+        fn rename(&self, from: &[String], to: &[String]) -> io::Result<()> {
+            self.up()?;
+            // `stuck`: a finished copy cannot take its name
+            if *self.stuck.lock().unwrap() && from.last().is_some_and(|n| n.ends_with("synofile-part")) {
+                return Err(remote::errno(libc::EACCES));
+            }
+            let mut disk = self.disk.lock().unwrap();
+            if disk.contains_key(to) {
+                return Err(remote::errno(libc::EEXIST));
+            }
+            let data = disk.remove(from).ok_or_else(|| remote::errno(libc::ENOENT))?;
+            disk.insert(to.to_vec(), data);
+            Ok(())
+        }
+        fn remove(&self, path: &[String], _: bool) -> io::Result<()> {
+            self.up()?;
+            self.disk.lock().unwrap().remove(path).map(drop).ok_or_else(|| remote::errno(libc::ENOENT))
+        }
+        fn space(&self, _: &[String]) -> Option<(u64, u64)> {
+            None
+        }
+        fn set_mtime(&self, _: &[String], _: i64) {}
+    }
+
+    fn server(files: &[(&str, &str)]) -> Server {
+        let s = Server::default();
+        s.disk.lock().unwrap().extend(files.iter().map(|(p, d)| (p.split('/').map(String::from).collect(), d.as_bytes().to_vec())));
+        s
+    }
+
+    /// A move of one file with "overwrite", between two connections to the server.
+    fn moving(s: &Server, src: &str, dest: &str, renames: bool) -> (Engine, Step<()>) {
+        let end = || End::Remote(Box::new(s.clone()));
+        let ends = Ends { src: end(), dst: end(), renames: Cell::new(renames), gone: Cell::new(false) };
+        let spec = serde_json::from_value(serde_json::json!({ "op": "move", "sources": [src], "dest": dest, "conflict": "overwrite" })).unwrap();
+        let mut e = Engine::new(spec, Arc::new(super::super::Shared { state: Mutex::default(), wake: Condvar::new() }));
+        let result = e.r_item(&ends, Path::new(src), None, Path::new(dest), "a.txt", true, false);
+        (e, result)
+    }
+
+    #[test]
+    fn a_move_onto_itself_removes_nothing() {
+        // the same path, then the same folder through another connection
+        for (dest, errors) in [("/:a/share", 0), ("/:b/share", 1)] {
+            let s = server(&[("share/a.txt", "only")]);
+            let (e, result) = moving(&s, "/:a/share/a.txt", dest, false);
+            assert!(result.is_ok());
+            assert_eq!(e.p.errors, errors);
+            assert_eq!(s.names(), ["share/a.txt=only"]);
+        }
+    }
+
+    #[test]
+    fn a_move_inside_a_server_renames_into_a_folder_already_there() {
+        let s = server(&[("share/a.txt", "one"), ("share/d/b.txt", "two")]);
+        let (e, result) = moving(&s, "/:a/share/a.txt", "/:a/share/d", true);
+        assert!(result.is_ok());
+        assert_eq!((e.p.errors, e.p.instant, e.p.bytes_free), (0, 1, 3));
+        assert_eq!(s.names(), ["share/d/a.txt=one", "share/d/b.txt=two"]);
+    }
+
+    #[test]
+    fn a_file_is_replaced_whole_or_not_at_all() {
+        let files = [("share/a.txt", "new"), ("share/d/a.txt", "old")];
+        let s = server(&files);
+        assert!(moving(&s, "/:a/share/a.txt", "/:a/share/d", true).1.is_ok());
+        assert_eq!(s.names(), ["share/d/a.txt=new"]);
+        let s = server(&files);
+        *s.stuck.lock().unwrap() = true;
+        let (e, _) = moving(&s, "/:a/share/a.txt", "/:a/share/d", true);
+        assert_eq!(e.p.errors, 1);
+        assert_eq!(s.names(), ["share/a.txt=new", "share/d/a.txt=old"]);
+    }
+
+    #[test]
+    fn an_original_changed_on_the_server_stays() {
+        let s = server(&[("share/a.txt", "edit"), ("share/b.txt", "same")]);
+        let end = || End::Remote(Box::new(s.clone()));
+        let ends = Ends { src: end(), dst: end(), renames: Cell::new(false), gone: Cell::new(false) };
+        let item = |name: &str| Leaving { src: Path::new("/:a/share").join(name), target: PathBuf::from("/x"), dir: false, seen: Seen { size: 4, mtime: 0 }, nsec: Some(0) };
+        assert_eq!(r_leave(&ends, &item("a.txt")).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert!(r_leave(&ends, &item("b.txt")).is_ok());
+        assert_eq!(s.names(), ["share/a.txt=edit"]);
+        *s.dead.lock().unwrap() = true;
+        assert!(r_leave(&ends, &item("a.txt")).is_err() && ends.gone.get());
+    }
+
+    #[test]
+    fn a_server_gone_stops_the_job() {
+        let s = server(&[("share/a.txt", "one")]);
+        *s.dead.lock().unwrap() = true;
+        let (e, result) = moving(&s, "/:a/share/a.txt", "/:a/share/d", true);
+        assert!(result.is_err() && e.fatal.is_some());
+        *s.dead.lock().unwrap() = false;
+        // an answer about one item is not the server's end
+        assert!(!End::Remote(Box::new(s)).gone(Path::new("/:a/share/x/y"), &io::Error::other("odd")));
     }
 }

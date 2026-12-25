@@ -4,12 +4,12 @@
 
 import { api } from "./api.js";
 import { t, tn, count } from "./i18n.js";
-import { esc, int, baseName, parentOf, joinPath, isDirLike } from "./format.js";
+import { esc, int, baseName, parentOf, joinPath, isDirLike, noDate } from "./format.js";
 import { svg } from "./icons.js";
 import { dialog, toast, errorToast, promptBox, confirmBox } from "./ui.js";
 import { prefs, save } from "./prefs.js";
 import { isRemote } from "./conns.js";
-import { moveFolderIcons } from "./iconpick.js";
+import { renameFolderIcons } from "./iconpick.js";
 import { recordRename } from "./undo.js";
 
 const BLANK = { name: "[N]", ext: "[E]", find: "", repl: "", regex: false, matchCase: false, kase: "keep", start: 1, step: 1, digits: 2 };
@@ -83,6 +83,7 @@ function fill(mask, e, i, o) {
     if (k === "N") v = stem;
     else if (k === "E") v = ext;
     else if (k === "C") v = pad(o.start + i * o.step, o.digits);
+    else if ((k === "D" || k === "T") && noDate(e.mtime)) v = "";
     else if (k === "D") v = `${d.getFullYear()}-${pad(d.getMonth() + 1, 2)}-${pad(d.getDate(), 2)}`;
     else if (k === "T") v = `${pad(d.getHours(), 2)}.${pad(d.getMinutes(), 2)}.${pad(d.getSeconds(), 2)}`;
     else v = baseName(parentOf(e.path));
@@ -155,7 +156,7 @@ export async function renameMany(pairs, { shallowFirst = false } = {}) {
       errors.push(err.message);
     }
   }
-  for (const [path, name] of done) moveFolderIcons(path, joinPath(parentOf(path), name));
+  renameFolderIcons(done);
   return { done, errors };
 }
 

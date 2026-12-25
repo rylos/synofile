@@ -122,5 +122,12 @@
  "non dentro un archivio": "niet in een archief",
  "aspetta un trasferimento che sta usando gli stessi file": "wacht op een overdracht die dezelfde bestanden gebruikt",
  "l'originale e la copia non sono più uguali: l'originale resta dov'è": "het origineel en de kopie zijn niet meer gelijk: het origineel blijft staan",
- "i trasferimenti che usano gli stessi file restano nel loro ordine": "overdrachten die dezelfde bestanden gebruiken behouden hun volgorde"
+ "i trasferimenti che usano gli stessi file restano nel loro ordine": "overdrachten die dezelfde bestanden gebruiken behouden hun volgorde",
+ "copiato, ma il file di prima non si cancella e resta come «{}»: {}": "gekopieerd, maar het vorige bestand kan niet worden verwijderd en blijft als ‘{}’: {}",
+ "il nome non è testo valido (UTF-8): non si può copiare su un server": "de naam is geen geldige tekst (UTF-8): kan niet naar een server worden gekopieerd",
+ "il server non risponde più: {}": "de server antwoordt niet meer: {}",
+ "l'elenco delle connessioni non si legge: {}": "de lijst met verbindingen is niet leesbaar: {}",
+ "l'originale è cambiato durante lo spostamento: resta dov'è": "het origineel is tijdens het verplaatsen gewijzigd: het blijft waar het is",
+ "non sostituito, e il file di prima è rimasto con il nome «{}»: {}": "niet vervangen, en het vorige bestand heet nu ‘{}’: {}",
+ "è già in questa cartella, raggiunta per un'altra via: non spostato": "staat al in deze map, die via een andere weg is bereikt: niet verplaatst"
 }

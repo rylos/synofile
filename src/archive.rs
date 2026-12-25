@@ -154,7 +154,9 @@ fn read_members(archive: &Path, fmt: Format) -> Result<Vec<Member>, ApiError> {
         let _ = std::io::Read::read_to_string(&mut std::io::Read::take(stderr, 64 * 1024), &mut s);
         s
     });
-    let lines = stdout.lines().map_while(Result::ok);
+    // a name that is not UTF-8 shows with those bytes replaced: stopping at it
+    // would leave out everything after it
+    let lines = stdout.split(b'\n').map_while(Result::ok).map(|l| String::from_utf8_lossy(l.strip_suffix(b"\r").unwrap_or(&l)).into_owned());
     let list = match fmt {
         Format::SevenZip => parse_7z(lines),
         Format::Rar => parse_rar(lines),
@@ -482,5 +484,20 @@ mod tests {
         assert_eq!(locate(&dir.join("x.zip")), Some((dir.join("x.zip"), String::new())));
         assert_eq!(locate(&dir.join("nothing/a")), None);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_name_that_is_not_utf8_hides_nothing_after_it() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = std::env::temp_dir().join(format!("synofile-odd-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let odd = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+        fs::write(dir.join(odd), "1").unwrap();
+        fs::write(dir.join("z.txt"), "2").unwrap();
+        let tar = dir.join("a.tar");
+        assert!(Command::new("tar").arg("-cf").arg(&tar).arg("-C").arg(&dir).arg(odd).arg("z.txt").status().unwrap().success());
+        let list = read_members(&tar, Format::Tar(None)).unwrap();
+        assert_eq!(list.iter().map(|m| m.path.as_str()).collect::<Vec<_>>(), ["caf\u{fffd}.txt", "z.txt"]);
+        fs::remove_dir_all(dir).unwrap();
     }
 }
