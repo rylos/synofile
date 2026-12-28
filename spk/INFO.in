@@ -12,6 +12,7 @@ description_nld="Een snelle, donkere bestandsbeheerder voor de gedeelde mappen, 
 description_ptg="Um gestor de ficheiros rápido e escuro para as pastas partilhadas, com separadores, painel duplo, os ícones e as cores do eza, filtro aproximado e uma janela de transferência detalhada: gráfico de velocidade, tempo restante, pausa, limite de velocidade, conflitos ficheiro a ficheiro, reflinks btrfs e verificação."
 description_ptb="Um gerenciador de arquivos rápido e escuro para as pastas compartilhadas, com abas, painel duplo, ícones e cores do eza, filtro fuzzy e uma janela de transferência detalhada: gráfico de velocidade, tempo restante, pausa, limite de velocidade, conflitos arquivo por arquivo, reflinks btrfs e verificação."
 description_plk="Szybki, ciemny menedżer plików dla folderów współdzielonych, z kartami, podwójnym panelem, ikonami i kolorami eza, filtrem przybliżonym i szczegółowym oknem transferu: wykres prędkości, pozostały czas, wstrzymywanie, limit prędkości, konflikty plik po pliku, reflinki btrfs i weryfikacja."
+description_chs="一款简洁快速的文件管理器，支持共享文件夹、多标签页、双栏、eza 图标与配色、模糊筛选及详细的传输窗口：速度曲线、剩余时间、暂停、限速、逐文件冲突处理、btrfs reflink 即时复制与校验。"
 maintainer="rylos"
 maintainer_url="https://github.com/rylos"
 dsmuidir="ui"
