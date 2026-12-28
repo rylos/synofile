@@ -9,7 +9,7 @@ It opens from DSM's main menu, uses the DSM login and is reserved to the
 `administrators` group. Every operation runs **as the DSM user who asked**,
 so what it creates is that user's, and like File Station an administrator
 may read, write and delete anywhere in the shared folders.
-Nine languages, following DSM.
+Ten languages, following DSM.
 
 ![A shared folder in the list view: eza's icons and colours, folders first](docs/img/list.png)
 
@@ -168,8 +168,8 @@ is up.
 ## Languages
 
 English, Italian, German, French, Spanish, Dutch, Portuguese (Portugal and
-Brazil) and Polish, following DSM's language, English for any other. Terms
-follow DSM's own translations (`docs/glossary.md`, shared with
+Brazil), Polish and Simplified Chinese, following DSM's language, English for
+any other. Terms follow DSM's own translations (`docs/glossary.md`, shared with
 [btrbk-nas](https://github.com/rylos/btrbk-nas)). The translations were not
 reviewed by native speakers: corrections are welcome.
 

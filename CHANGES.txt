@@ -1,3 +1,6 @@
+v0.9.31
+- NEW — Simplified Chinese, translated by wgcxl: it follows DSM's language, like the others. Dates are written the Chinese way, from the year down.
+
 v0.9.30
 - Saving a file of your own with the editor removed its Synology permissions (ACL), those inherited from the folder too, and left it open to every user who can reach it: the permissions now stay as they are. A file saved with an earlier version gets the permissions of its folder back with this command, over SSH: /usr/syno/bin/synoacltool -enforce-inherit "/volume1/…/file".
 - Moving a file onto itself on an SMB or SFTP server, with the answer "overwrite", deleted it: it is now skipped. The same when one folder is reached by two ways.
