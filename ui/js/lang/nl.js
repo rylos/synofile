@@ -130,8 +130,8 @@ export default {
   "Compressione": "Compressie",
   "Compressione in corso": "Bezig met comprimeren",
   "Comprimi": "Comprimeren",
-  "Comprimi in .zip": "Comprimeren naar .zip",
-  "Comprimi in .zip…": "Comprimeren naar .zip…",
+ 
+ 
   "Conferma prima di eliminare": "Bevestigen vóór verwijderen",
   "Conteggio": "Tellen",
   "Conteggio di file e cartelle…": "Bestanden en mappen tellen…",
@@ -398,7 +398,7 @@ export default {
   "{n} finiranno nel Cestino di DSM della cartella condivisa, da dove si possono recuperare.": "{n} gaan naar de DSM-prullenbak van de gedeelde map, waaruit ze kunnen worden hersteld.",
   "{n} g fa": "{n} d geleden",
   "{n} h fa": "{n} u geleden",
-  "{n} in un archivio zip, nella stessa cartella.": "{n} in een zip-archief, in dezelfde map.",
+ 
   "{n} min fa": "{n} min geleden",
   "{n} nascosti": "{n} verborgen",
   "{n} pronti da copiare: incolla con Ctrl+V": "{n} klaar om te kopiëren: plak met Ctrl+V",
@@ -922,4 +922,11 @@ export default {
   "Togli il parziale ({s})": "Gedeeltelijke kopie verwijderen ({s})",
   "allinea solo la data a sinistra": "alleen de datum links gelijkzetten",
   "Il parziale non si può togliere adesso: il disco o il server non è raggiungibile": "De gedeeltelijke kopie kan nu niet worden verwijderd: de schijf of server is niet bereikbaar",
+  "Comprimi…": "Comprimeren…",
+  "{n} in un archivio, nella stessa cartella.": "{n} in een archief, in dezelfde map.",
+  "si apre ovunque": "opent overal",
+  "il più piccolo": "het kleinst",
+  "Linux, conserva permessi e collegamenti": "Linux, behoudt machtigingen en koppelingen",
+  "Linux, più piccolo e più lento": "Linux, kleiner en trager",
+  "Migliore": "Beste",
 };

@@ -141,5 +141,6 @@
   "la data non è stata accettata": "日期未被接受",
   "la data non è stata accettata per {} file: al prossimo confronto risulteranno diversi": "有 {} 个文件的日期未被接受：下次比较时会显示为不同",
   "si sincronizza con un server una cartella del NAS, non due server tra loro": "只能在 NAS 文件夹与服务器之间同步，不能在两个服务器之间同步",
-  "l'originale è cambiato durante la copia": "复制期间原文件发生了更改"
+  "l'originale è cambiato durante la copia": "复制期间原文件发生了更改",
+  "si è accorciato mentre veniva letto: nell'archivio finisce con degli zeri": "读取期间文件变短：归档中其末尾以零填充"
 }

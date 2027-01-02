@@ -58,7 +58,7 @@ export function openMenu(x, y, items) {
       continue;
     }
     const b = h(
-      `<button class="${item.danger ? "danger" : ""}" ${item.disabled ? "disabled" : ""}>${item.icon ? svg(item.icon) : '<span style="width:16px"></span>'}<span>${esc(item.label)}</span>${item.key ? `<span class="k">${esc(item.key)}</span>` : ""}</button>`,
+      `<button class="${item.danger ? "danger" : ""}" ${item.disabled ? "disabled" : ""}>${item.icon ? svg(item.icon) : '<span style="width:16px"></span>'}<span>${esc(item.label)}</span>${item.key ? `<span class="k">${esc(item.key.split("+").map((k) => k && t(k)).join("+"))}</span>` : ""}</button>`,
     );
     b.onclick = () => {
       closeMenu();

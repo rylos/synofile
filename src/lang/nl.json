@@ -141,5 +141,6 @@
  "la data non è stata accettata": "de datum is niet geaccepteerd",
  "la data non è stata accettata per {} file: al prossimo confronto risulteranno diversi": "de datum is voor {} bestanden niet geaccepteerd: bij de volgende vergelijking zijn ze verschillend",
  "si sincronizza con un server una cartella del NAS, non due server tra loro": "een map van de NAS wordt met een server gesynchroniseerd, niet twee servers met elkaar",
- "l'originale è cambiato durante la copia": "het origineel is tijdens het kopiëren gewijzigd"
+ "l'originale è cambiato durante la copia": "het origineel is tijdens het kopiëren gewijzigd",
+ "si è accorciato mentre veniva letto: nell'archivio finisce con degli zeri": "werd korter tijdens het lezen: in het archief eindigt het met nullen"
 }

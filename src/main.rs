@@ -22,6 +22,7 @@ mod identity;
 mod jobs;
 mod media;
 mod names;
+mod pack;
 mod remote;
 mod shares;
 mod space;

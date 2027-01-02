@@ -32,8 +32,8 @@ Ten languages, following DSM.
   with verification; a move checks it all before the original goes). An unfinished file waits for a week, or until you remove it.
 - **Archives open like folders.** zip, 7z, rar, tar and tar.gz/bz2/xz/zst, iso:
   walk in, preview or download a file, copy items out (only those are
-  extracted). Space shows the contents at a glance. Compress to `.zip`;
-  extract password-protected archives too.
+  extracted). Space shows the contents at a glance. Compress to zip,
+  7z, tar.gz or tar.xz; extract password-protected archives too.
 - **Space analysis.** Right-click a folder or a shared folder: rings around
   it show what takes up the room, level by level, as KDE's Filelight does.
   The NAS reads the folders with several threads at once; Synology's own

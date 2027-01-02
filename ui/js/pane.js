@@ -1,6 +1,7 @@
 // One file pane: a folder shown as a list or a grid, with its own history,
 // selection, filter and search. A tab holds one pane, or two side by side.
 
+import { cutNames } from "./midname.js";
 import { api } from "./api.js";
 import { prefs, save } from "./prefs.js";
 import { t, count, LOCALE } from "./i18n.js";
@@ -388,6 +389,7 @@ export class Pane {
       // a column that comes or goes with the width: a new header too
       if (this.view === "list" && this.columns().map((c) => c.width).join(" ") !== this.template) this.renderHead();
       this.paint();
+      if (this.view === "columns" && this.mnextEl) this.cutColumns(this.mnextEl, true);
     }).observe(this.scroller);
     new ResizeObserver(() => this.fitCrumbs()).observe(this.crumbsEl);
     this.bindColumnGrips();
@@ -1369,8 +1371,9 @@ export class Pane {
     const first = Math.max(0, this.rowAt(s.scrollTop) - 8);
     const last = Math.min(list.length, this.rowAt(s.scrollTop + s.clientHeight) + 9);
     // the same rows as last time: only selection, cursor and cut change, so the
-    // nodes stay (rebuilding them under the mouse breaks double clicks)
-    const key = `l:${first}:${last}:${list.length}:${this.template}:${rh}:${heads.map((x) => x.at + (x.closed ? "c" : "")).join()}`;
+    // nodes stay (rebuilding them under the mouse breaks double clicks). Another width cuts
+    // the names elsewhere
+    const key = `l:${first}:${last}:${list.length}:${this.template}:${rh}:${s.clientWidth}:${heads.map((x) => x.at + (x.closed ? "c" : "")).join()}`;
     if (!full && key === this.paintKey && list === this.paintList) return this.refreshMarks();
     this.paintKey = key;
     this.paintList = list;
@@ -1395,6 +1398,12 @@ export class Pane {
     this.askKids(list, first, last);
     if (cols.some((c) => FACT_COLS.includes(c.key))) this.askFacts(list, first, last);
     this.rowsEl.innerHTML = html;
+    cutNames(this.rowsEl.querySelectorAll(".nm"), (el) => this.shown(list[+el.closest(".row")?.dataset.i]));
+  }
+
+  /** What `cutNames` needs of an item. */
+  shown(e) {
+    return e && { name: e.name, dir: isDirLike(e), positions: this.matches?.get(e.path)?.positions };
   }
 
   cell(e, c) {
@@ -1648,6 +1657,7 @@ export class Pane {
       }
     }
     this.rowsEl.innerHTML = html;
+    cutNames(this.rowsEl.querySelectorAll(".tname"), (el) => this.shown({ ...list[+el.closest(".tile").dataset.i], path: "" }));
     this.rowsEl.querySelectorAll("img").forEach((img) => (img.onerror = () => {
       const tile = img.closest(".tile");
       const e = list[+tile.dataset.i];
@@ -1922,6 +1932,13 @@ export class Pane {
     return html + `</div>`;
   }
 
+  /** The names that do not fit in the columns beside, whole again first when the room changed. */
+  cutColumns(box, again = false) {
+    const names = box.querySelectorAll(".mrow .nm");
+    if (again) names.forEach((el) => (el.textContent = el.parentElement.title));
+    cutNames(names, (el) => ({ name: el.parentElement.title, dir: el.parentElement.classList.contains("dir") }));
+  }
+
   /** A column's rows: a click opens that folder with the row picked, as Finder does. */
   bindColumn(col) {
     const path = col.dataset.path;
@@ -1971,6 +1988,7 @@ export class Pane {
     const lists = await Promise.all(chain.map(([dir]) => this.columnList(dir).catch(() => [])));
     if (seq !== this.colSeq || this.view !== "columns") return;
     this.mcolsEl.innerHTML = chain.map(([dir, on], i) => this.columnHTML(dir, lists[i], on)).join("");
+    this.cutColumns(this.mcolsEl);
     this.mcolsEl.querySelectorAll(".mcol").forEach((c) => this.bindColumn(c));
     this.scrollColumns();
   }
@@ -1999,6 +2017,7 @@ export class Pane {
       }
       if (seq !== this.nextSeq) return;
       this.mnextEl.innerHTML = entries.length ? this.columnHTML(e.path, entries, null) : `<div class="mnote">${t("Cartella vuota")}</div>`;
+      this.cutColumns(this.mnextEl);
       const col = $(".mcol", this.mnextEl);
       if (col) this.bindColumn(col);
     } else if (!isDirLike(e) && !prefs.info) {

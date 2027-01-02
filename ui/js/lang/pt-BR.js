@@ -130,8 +130,8 @@ export default {
   "Compressione": "Compactação",
   "Compressione in corso": "Compactando",
   "Comprimi": "Compactar",
-  "Comprimi in .zip": "Compactar em .zip",
-  "Comprimi in .zip…": "Compactar em .zip…",
+ 
+ 
   "Conferma prima di eliminare": "Confirmar antes de excluir",
   "Conteggio": "Contagem",
   "Conteggio di file e cartelle…": "Contando arquivos e pastas…",
@@ -398,7 +398,7 @@ export default {
   "{n} finiranno nel Cestino di DSM della cartella condivisa, da dove si possono recuperare.": "{n} irão para a Lixeira do DSM da pasta compartilhada, de onde podem ser recuperados.",
   "{n} g fa": "há {n} d",
   "{n} h fa": "há {n} h",
-  "{n} in un archivio zip, nella stessa cartella.": "{n} em um arquivo zip, na mesma pasta.",
+ 
   "{n} min fa": "há {n} min",
   "{n} nascosti": "{n} ocultos",
   "{n} pronti da copiare: incolla con Ctrl+V": "{n} prontos para copiar: cole com Ctrl+V",
@@ -922,4 +922,11 @@ export default {
   "Togli il parziale ({s})": "Remover a cópia parcial ({s})",
   "allinea solo la data a sinistra": "ajustar só a data à esquerda",
   "Il parziale non si può togliere adesso: il disco o il server non è raggiungibile": "Não é possível remover a cópia parcial agora: o disco ou o servidor não está acessível",
+  "Comprimi…": "Compactar…",
+  "{n} in un archivio, nella stessa cartella.": "{n} em um arquivo compactado, na mesma pasta.",
+  "si apre ovunque": "abre em qualquer lugar",
+  "il più piccolo": "o menor",
+  "Linux, conserva permessi e collegamenti": "Linux, mantém permissões e links",
+  "Linux, più piccolo e più lento": "Linux, menor e mais lento",
+  "Migliore": "Máxima",
 };

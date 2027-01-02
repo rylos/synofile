@@ -3,7 +3,7 @@
 // Methods of App (main.js).
 
 import { api } from "./api.js";
-import { prefs } from "./prefs.js";
+import { prefs, save } from "./prefs.js";
 import { t, tn, count } from "./i18n.js";
 import { esc, int, size, baseName, parentOf, joinPath, isDirLike } from "./format.js";
 import { svg, glyph, previewKind, archiveStem, isDsmFolder } from "./icons.js";
@@ -40,6 +40,15 @@ const insideArchive = (path) => {
 
 // what cutPaths answers with nothing cut: only ever read
 const NOTHING_CUT = new Set();
+
+/** The archives SynoFile makes, in the order of ryfile and rynas; `also`: the extensions that say so. */
+const PACKS = [
+  { ext: ".zip", also: [".zip"], about: () => t("si apre ovunque"), levels: ["normal", "fast", "store"] },
+  { ext: ".7z", also: [".7z"], about: () => t("il più piccolo"), levels: ["normal", "fast", "best"] },
+  { ext: ".tar.gz", also: [".tar.gz", ".tgz"], about: () => t("Linux, conserva permessi e collegamenti"), levels: ["normal", "fast", "best"] },
+  { ext: ".tar.xz", also: [".tar.xz", ".txz"], about: () => t("Linux, più piccolo e più lento"), levels: ["normal", "fast", "best"] },
+];
+const LEVELS = { normal: () => t("Normale"), fast: () => t("Veloce"), best: () => t("Migliore"), store: () => t("Nessuna (solo archivio, il più veloce)") };
 
 export const actionMethods = {
   /** A text file the editor opens: not in an archive, 8 MB at most. */
@@ -90,32 +99,53 @@ export const actionMethods = {
     const list = pane.targets().filter((e) => !e.share);
     if (!list.length || pane.path === "/" || sameNames(list.map((e) => e.path))) return;
     const base = list.length === 1 ? (isDirLike(list[0]) ? list[0].name : archiveStem(list[0].name)) : baseName(pane.path) || t("Archivio");
+    const last = PACKS.find((p) => p.ext === prefs.pack?.ext) || PACKS[0];
     const dlg = dialog(`<form method="dialog">
-      <div class="dlg-head"><div class="dlg-icon">${svg("archive")}</div><h2>${t("Comprimi in .zip")}</h2></div>
+      <div class="dlg-head"><div class="dlg-icon">${svg("archive")}</div><h2>${t("Comprimi")}</h2></div>
       <div class="dlg-body">
-        <p>${t("{n} in un archivio zip, nella stessa cartella.", { n: count(list.length, "elemento", "elementi", int) })}</p>
-        <label class="field"><span>${t("Nome dell'archivio")}</span><input type="text" class="nm" value="${esc(base)}.zip" spellcheck="false"></label><div class="hint err"></div>
-        <label class="field"><span>${t("Compressione")}</span><select class="lv">
-          <option value="normal">${t("Normale")}</option><option value="fast">${t("Veloce")}</option><option value="store">${t("Nessuna (solo archivio, il più veloce)")}</option></select></label>
-        <p class="hint">${t("Foto, video, musica e archivi vengono solo archiviati: comprimerli di nuovo non fa risparmiare spazio.")}</p>
+        <p>${t("{n} in un archivio, nella stessa cartella.", { n: count(list.length, "elemento", "elementi", int) })}</p>
+        <label class="field"><span>${t("Nome dell'archivio")}</span><input type="text" class="nm" value="${esc(base + last.ext)}" spellcheck="false"></label><div class="hint err"></div>
+        <label class="field"><span>${t("Formato")}</span><select class="fmt">${PACKS.map((p) => `<option value="${p.ext}"${p === last ? " selected" : ""}>${p.ext.slice(1)} · ${p.about()}</option>`).join("")}</select></label>
+        <label class="field"><span>${t("Compressione")}</span><select class="lv"></select></label>
+        <p class="hint media">${t("Foto, video, musica e archivi vengono solo archiviati: comprimerli di nuovo non fa risparmiare spazio.")}</p>
       </div>
       <div class="dlg-foot"><button type="button" class="btn cancel">${t("Annulla")}</button><button class="btn primary">${t("Comprimi")}</button></div></form>`);
     const input = dlg.querySelector(".nm");
+    const fmt = dlg.querySelector(".fmt");
+    const lv = dlg.querySelector(".lv");
+    const pack = () => PACKS.find((p) => p.ext === fmt.value);
+    const levels = (want) => {
+      lv.innerHTML = pack().levels.map((l) => `<option value="${l}">${LEVELS[l]()}</option>`).join("");
+      lv.value = pack().levels.includes(want) ? want : "normal";
+      dlg.querySelector(".media").hidden = fmt.value !== ".zip";
+    };
+    levels(prefs.pack?.level);
+    let ext = last.ext;
+    fmt.onchange = () => {
+      // the extension follows, the name typed stays
+      const name = input.value.trim();
+      input.value = (name.toLowerCase().endsWith(ext) ? name.slice(0, -ext.length) : name) + fmt.value;
+      ext = fmt.value;
+      levels(lv.value);
+    };
     input.focus();
-    input.setSelectionRange(0, input.value.length - 4);
+    input.setSelectionRange(0, base.length);
     dlg.querySelector(".cancel").onclick = () => dlg.close();
     const err = dlg.querySelector(".err");
     input.oninput = () => (err.textContent = "");
     dlg.querySelector("form").onsubmit = (e) => {
-      const name = input.value.trim();
-      if (!name || name.includes("/") || name === "." || name === "..") {
+      let name = input.value.trim();
+      if (!name || name.includes("/") || name === "." || name === ".." || name.toLowerCase() === ext) {
         e.preventDefault();
         err.textContent = t("Nome non valido");
         err.style.color = "var(--crit)";
         input.focus();
         return;
       }
-      transfers.start({ op: "compress", sources: list.map((e) => e.path), dest: pane.path, name, level: dlg.querySelector(".lv").value });
+      // the extension says the format to the NAS
+      if (!pack().also.some((x) => name.toLowerCase().endsWith(x))) name += ext;
+      save({ pack: { ext, level: lv.value } });
+      transfers.start({ op: "compress", sources: list.map((e) => e.path), dest: pane.path, name, level: lv.value });
     };
   },
 

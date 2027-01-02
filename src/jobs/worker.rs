@@ -2209,11 +2209,12 @@ impl Engine {
             return Ok(());
         };
         let sources = self.spec.sources.clone();
-        let level = crate::zip::Level::parse(self.spec.level.as_deref().unwrap_or("normal"));
+        let level = self.spec.level.clone().unwrap_or_else(|| "normal".into());
         let mut name = self.spec.name.clone().unwrap_or_else(|| t!("Archivio.zip", "Archive.zip"));
-        if !name.to_ascii_lowercase().ends_with(".zip") {
+        let format = crate::pack::Format::of(&name).unwrap_or_else(|| {
             name.push_str(".zip");
-        }
+            crate::pack::Format::Zip
+        });
         if crate::destname::refuses(&dest, &[]) {
             name = crate::destname::fit(&name).into_owned();
         }
@@ -2225,7 +2226,7 @@ impl Engine {
             return Ok(());
         }
         self.p.phase = "compress".into();
-        self.p.method = if level == crate::zip::Level::Store { "store".into() } else { "deflate".into() };
+        self.p.method = format.method(&level).into();
         let mut target = dest.join(&name);
         if fs::symlink_metadata(&target).is_ok() {
             target = unique_name(&dest, OsStr::new(&name), "");
@@ -2247,12 +2248,10 @@ impl Engine {
                 return Ok(());
             }
         };
-        let mut zip = crate::zip::ZipWriter::new(io::BufWriter::with_capacity(1 << 20, Followed(file, Behind::new())));
-        let result = self.zip_sources(&mut zip, &sources, level, &target);
-        let result = match result {
-            Ok(()) => zip.finish().and_then(|w| w.into_inner().map_err(|e| e.into_error())).map(drop),
-            Err(e) => Err(e),
-        };
+        let result = crate::pack::Writer::new(Followed(file, Behind::new()), format, &level).and_then(|mut out| {
+            self.pack_sources(&mut out, &sources, &target)?;
+            out.finish(&mut |step| self.packed(step)).map(drop)
+        });
         match result {
             Ok(()) => {
                 let mut placed = rename_noreplace(&part, &target);
@@ -2282,7 +2281,24 @@ impl Engine {
         }
     }
 
-    fn zip_sources<W: Write>(&mut self, zip: &mut crate::zip::ZipWriter<W>, sources: &[PathBuf], level: crate::zip::Level, target: &Path) -> io::Result<()> {
+    /// What an archive's writer says of its work. The item it reads can be one added a
+    /// while ago: a 7z takes them many at a time.
+    fn packed(&mut self, step: crate::pack::Step) -> io::Result<()> {
+        match step {
+            crate::pack::Step::Read(name, size, n) => {
+                if self.p.current != name {
+                    self.p.current = name.to_string();
+                    self.p.current_size = size;
+                    self.p.current_done = 0;
+                }
+                self.advance(n);
+            }
+            crate::pack::Step::Done => self.p.files_done += 1,
+        }
+        self.stop()
+    }
+
+    fn pack_sources<W: Write + Seek>(&mut self, out: &mut crate::pack::Writer<W>, sources: &[PathBuf], target: &Path) -> io::Result<()> {
         let mut stack: Vec<PathBuf> = sources.iter().rev().cloned().collect();
         while let Some(path) = stack.pop() {
             if path == target {
@@ -2300,9 +2316,8 @@ impl Engine {
             self.p.current = name.clone();
             self.p.current_size = if meta.is_file() { meta.len() } else { 0 };
             self.p.current_done = 0;
-            let mode = meta.mode();
             if meta.is_dir() {
-                zip.add_dir(&name, meta.mtime(), mode)?;
+                out.add_dir(&name, &meta)?;
                 let list = match fs::read_dir(&path) {
                     Ok(rd) => rd,
                     Err(e) => {
@@ -2324,7 +2339,7 @@ impl Engine {
                 children.sort();
                 stack.extend(children.into_iter().rev());
             } else if meta.is_file() {
-                let mut file = match File::open(&path) {
+                let file = match File::open(&path) {
                     Ok(f) => f,
                     Err(e) => {
                         self.error(&path, &e);
@@ -2334,16 +2349,12 @@ impl Engine {
                 };
                 // SAFETY: an open descriptor; advice only
                 unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_SEQUENTIAL) };
-                let mut progress = |n: u64| -> io::Result<()> {
-                    self.advance(n);
-                    self.checkpoint().map_err(|_| io::Error::from(io::ErrorKind::Interrupted))
-                };
-                zip.add_file(&name, meta.mtime(), mode, &mut file, level, &mut progress)?;
-                self.p.files_done += 1;
+                if out.add_file(&name, &meta, &path, file, &mut |step| self.packed(step))? {
+                    self.error_msg(&path, t!("si è accorciato mentre veniva letto: nell'archivio finisce con degli zeri", "it got shorter while it was read: in the archive it ends with zeros"));
+                }
             } else if meta.file_type().is_symlink() {
-                let link = fs::read_link(&path).map(|l| l.to_string_lossy().into_owned()).unwrap_or_default();
-                zip.add_symlink(&name, meta.mtime(), &link)?;
-                self.p.files_done += 1;
+                let link = fs::read_link(&path).unwrap_or_default();
+                out.add_symlink(&name, &meta, &link, &mut |step| self.packed(step))?;
             } else {
                 self.p.files_done += 1;
             }

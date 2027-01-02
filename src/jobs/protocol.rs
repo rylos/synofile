@@ -102,10 +102,10 @@ pub struct Spec {
     /// it or en, for the messages
     #[serde(default)]
     pub lang: String,
-    /// compress: the archive's file name
+    /// compress: the archive's file name; its extension says the format
     #[serde(default)]
     pub name: Option<String>,
-    /// compress: store, fast or normal
+    /// compress: store (zip only), fast, normal or best (not zip)
     #[serde(default)]
     pub level: Option<String>,
     /// extract: into a new folder named after the archive

@@ -130,8 +130,8 @@ export default {
   "Compressione": "Compression",
   "Compressione in corso": "Compression en cours",
   "Comprimi": "Compresser",
-  "Comprimi in .zip": "Compresser en .zip",
-  "Comprimi in .zip…": "Compresser en .zip…",
+ 
+ 
   "Conferma prima di eliminare": "Confirmer avant de supprimer",
   "Conteggio": "Comptage",
   "Conteggio di file e cartelle…": "Comptage des fichiers et dossiers…",
@@ -398,7 +398,7 @@ export default {
   "{n} finiranno nel Cestino di DSM della cartella condivisa, da dove si possono recuperare.": "{n} iront dans la Corbeille DSM du dossier partagé, d'où vous pourrez les restaurer.",
   "{n} g fa": "il y a {n} j",
   "{n} h fa": "il y a {n} h",
-  "{n} in un archivio zip, nella stessa cartella.": "{n} dans une archive zip, dans le même dossier.",
+ 
   "{n} min fa": "il y a {n} min",
   "{n} nascosti": "{n} masqués",
   "{n} pronti da copiare: incolla con Ctrl+V": "{n} prêts à copier : collez avec Ctrl+V",
@@ -922,4 +922,11 @@ export default {
   "Togli il parziale ({s})": "Supprimer la copie partielle ({s})",
   "allinea solo la data a sinistra": "aligner seulement la date à gauche",
   "Il parziale non si può togliere adesso: il disco o il server non è raggiungibile": "La copie partielle ne peut pas être supprimée maintenant : le disque ou le serveur est inaccessible",
+  "Comprimi…": "Compresser…",
+  "{n} in un archivio, nella stessa cartella.": "{n} dans une archive, dans le même dossier.",
+  "si apre ovunque": "s'ouvre partout",
+  "il più piccolo": "la plus petite",
+  "Linux, conserva permessi e collegamenti": "Linux, conserve permissions et liens",
+  "Linux, più piccolo e più lento": "Linux, plus petite et plus lente",
+  "Migliore": "Maximale",
 };

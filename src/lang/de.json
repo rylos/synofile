@@ -141,5 +141,6 @@
  "la data non è stata accettata": "das Datum wurde nicht angenommen",
  "la data non è stata accettata per {} file: al prossimo confronto risulteranno diversi": "das Datum wurde für {} Dateien nicht angenommen: beim nächsten Vergleich gelten sie als verschieden",
  "si sincronizza con un server una cartella del NAS, non due server tra loro": "ein NAS-Ordner wird mit einem Server synchronisiert, nicht zwei Server miteinander",
- "l'originale è cambiato durante la copia": "das Original hat sich während des Kopierens geändert"
+ "l'originale è cambiato durante la copia": "das Original hat sich während des Kopierens geändert",
+ "si è accorciato mentre veniva letto: nell'archivio finisce con degli zeri": "wurde beim Lesen kürzer: im Archiv endet sie mit Nullen"
 }

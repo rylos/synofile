@@ -1641,7 +1641,7 @@ function decimal(v) {
 function methodLabels() {
   return {
     clone: t("Reflink btrfs"), copy: t("Copia dati"), rename: t("Rinomina"), recycle: t("Cestino DSM"), delete: t("Eliminazione"),
-    deflate: t("Zip (deflate)"), store: t("Zip senza compressione"), "7z": "7-Zip", unrar: "unrar",
+    deflate: t("Zip (deflate)"), store: t("Zip senza compressione"), "7z": "7-Zip", unrar: "unrar", "tar.gz": "tar.gz", "tar.xz": "tar.xz",
   };
 }
 

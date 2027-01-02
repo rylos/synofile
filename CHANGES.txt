@@ -1,3 +1,9 @@
+v0.9.35
+- NEW — Archives in 7z, tar.gz and tar.xz besides zip (right click › Compress…): 7z is the smallest, the tar ones keep permissions and links. Level fast, normal or best; the window opens with the last choice. Note that DSM's own 7z turns the links inside a 7z into small text files when it extracts them: for those use tar.
+- NEW — Show in its folder in the right-click menu of a search result or of the flat view: opens the folder the item is in, with the item selected.
+- NEW — Long names are cut in the middle, so that the end and the extension still show: "Relazione…tiva.pdf". In the list, the grid and the columns.
+- The keys beside the items of a menu (Enter, Space, Del) were in Italian in every language.
+
 v0.9.34
 - Resuming a copy or a move to a server: when the connection dropped while the part already there was being checked, the copy could start again from the beginning. What is there now stays, for the next try.
 - A disk taken out in the middle of a transfer of many files: nothing more is written into the empty folder it leaves on the NAS, and the files left are listed as failed, to retry.

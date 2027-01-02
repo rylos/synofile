@@ -87,6 +87,13 @@ impl Write for Followed {
     }
 }
 
+/// For the head of a 7z, written again at the end.
+impl io::Seek for Followed {
+    fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+        self.0.seek(to)
+    }
+}
+
 const WAIT: libc::c_uint = libc::SYNC_FILE_RANGE_WAIT_BEFORE | libc::SYNC_FILE_RANGE_WRITE | libc::SYNC_FILE_RANGE_WAIT_AFTER;
 
 /// `sync_file_range`; false where there is no such thing.

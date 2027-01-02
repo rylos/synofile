@@ -52,6 +52,7 @@ export const DEFAULTS = {
   showFavorites: true, // the Favourites section of the sidebar
   volumeNames: true, // the names given in Storage Manager, else "Volume 1"
   volumeOrder: [], // the sidebar's groups in the order chosen by dragging
+  pack: { ext: ".zip", level: "normal" }, // the last archive made
   pickerLast: {}, // purpose (copy, move, extract) → the folder last chosen in the picker
   pickerRecent: [], // the folders last chosen in the picker, the newest first
 };

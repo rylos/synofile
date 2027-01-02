@@ -65,6 +65,7 @@ export const menuMethods = {
     openMenu(x, y, [
       many ? { title: count(list.length, "elemento selezionato", "elementi selezionati", int) } : null,
       !many && { label: dir || enter ? t("Apri") : t("Anteprima"), icon: dir || enter ? "forward" : "eye", key: dir || enter ? "Invio" : "Spazio", action: () => this.open(pane, entry) },
+      !many && pane.search && { label: t("Mostra nella cartella"), icon: "folder", action: () => pane.go(parentOf(entry.path), { select: entry.path }) },
       enter && { label: t("Apri in una nuova scheda"), icon: "plus", action: () => this.newTab(entry.path) },
       !many && dir && { label: t("Apri in una nuova scheda"), icon: "plus", key: "Ctrl+Invio", action: () => this.newTab(entry.path) },
       !many && dir && other && { label: t("Apri nell'altro pannello"), icon: "split", action: () => other.go(entry.path) },
@@ -83,7 +84,7 @@ export const menuMethods = {
       "-",
       !many && !share && !ro && !fixed && { label: t("Rinomina"), icon: "rename", key: "F2", action: () => this.renamePrompt(pane, entry) },
       many && !share && !ro && !bin && pane.writable !== false && { label: t("Rinomina {n}…", { n: count(list.length, "elemento", "elementi", int) }), icon: "rename", key: "F2", action: () => this.renameMany(pane, list) },
-      !share && !ro && !remote && { label: t("Comprimi in .zip…"), icon: "archive", action: () => this.compress(pane) },
+      !share && !ro && !remote && { label: t("Comprimi…"), icon: "archive", action: () => this.compress(pane) },
       !many && !ro && !remote && isArchive(entry) && { label: t("Estrai in «{x}»", { x: archiveStem(entry.name) }), icon: "archive", action: () => this.extract(pane, entry, "folder") },
       !many && !ro && !remote && isArchive(entry) && { label: t("Estrai qui"), icon: "archive", action: () => this.extract(pane, entry, "here") },
       !many && !ro && !remote && isArchive(entry) && { label: t("Estrai in…"), icon: "archive", action: () => this.extract(pane, entry, "pick") },

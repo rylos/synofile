@@ -1,6 +1,6 @@
 [package]
 name = "synofile"
-version = "0.9.34"
+version = "0.9.35"
 edition = "2024"
 license = "MIT"
 description = "Synology DSM package: a fast, dark file manager for the shared folders, with a detailed transfer dialog"
@@ -30,6 +30,9 @@ md5 = { package = "md-5", version = "0.10", default-features = false }
 nom-exif = "3"
 # the advanced search: names by regular expression, text inside files
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["compress", "util"] }
+tar = { version = "0.4", default-features = false }
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "encoder", "optimization", "xz"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
