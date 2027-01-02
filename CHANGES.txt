@@ -1,3 +1,8 @@
+v0.9.34
+- Resuming a copy or a move to a server: when the connection dropped while the part already there was being checked, the copy could start again from the beginning. What is there now stays, for the next try.
+- A disk taken out in the middle of a transfer of many files: nothing more is written into the empty folder it leaves on the NAS, and the files left are listed as failed, to retry.
+- "Remove the partial copy" says so when the disk or the server cannot be reached, and can be pressed again.
+
 v0.9.33
 - NEW — Large copies resume: a copy or a move of a file from 64 MB up that was cut short (a disk taken out, a server gone, a restart of the NAS) goes on from where it was, with "Resume" in the transfer window. The part already copied is checked first: all of it on a disk, its last 64 MB for a copy to a server (for certainty, use the copy with verification; a move checks it all, as its original goes). "Remove the partial copy" frees its space; left alone, it goes after a week.
 - NEW — Synchronize with an SMB or SFTP server: one of the two panes can show a folder of a server (⋯ menu › Synchronize). What a mirror removes there is deleted for good, and it says so first.

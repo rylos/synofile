@@ -692,4 +692,5 @@ export default {
   "Riparte da dove era arrivato, dopo aver controllato la parte già copiata": "检查已复制的部分后，从中断处继续",
   "Togli il parziale ({s})": "删除未完成的副本（{s}）",
   "allinea solo la data a sinistra": "仅对齐左侧的日期",
+  "Il parziale non si può togliere adesso: il disco o il server non è raggiungibile": "现在无法删除未完成的副本：无法访问磁盘或服务器",
 };

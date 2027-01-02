@@ -164,6 +164,8 @@ pub struct JobView {
     pub waits: Option<Waits>,
     /// unfinished copies that can go on: how many, and their bytes
     pub kept: (usize, u64),
+    /// they were to go and did not: their disk or server is away
+    pub stuck: bool,
     /// the items picked that got another name
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub landed: Vec<Landed>,
@@ -357,6 +359,7 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                 rows_rev: 0,
                 waits: None,
                 kept: (0, 0),
+                stuck: false,
                 landed: Vec::new(),
             };
             let uses = Uses::of(&spec);
@@ -585,6 +588,7 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                 // the unfinished copies of this job go, with what they take on the disk
                 "unpart" if job.view.state.finished() && !job.cleaning && job.view.kept.0 > 0 => {
                     job.cleaning = true;
+                    job.view.stuck = false;
                     let jobs = Arc::clone(jobs);
                     // a server may take its time to answer
                     std::thread::spawn(move || {
@@ -592,6 +596,7 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                         forget(store.all().into_iter().filter(|k| k.job == id).collect());
                         if let Some(job) = jobs.lock().unwrap().iter_mut().find(|j| j.view.id == id) {
                             job.view.kept = store.of_job(id);
+                            job.view.stuck = job.view.kept.0 > 0;
                             job.cleaning = false;
                         }
                         schedule(&jobs);
@@ -1164,6 +1169,7 @@ fn interrupted(e: JournalEntry, cleaning: bool) -> Job {
         rows_rev: 0,
         waits: None,
         kept: Store::new().of_job(e.id),
+        stuck: false,
         landed: Vec::new(),
     };
     let mut job = Job {

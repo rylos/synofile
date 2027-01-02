@@ -921,4 +921,5 @@ export default {
   "Riparte da dove era arrivato, dopo aver controllato la parte già copiata": "Gaat verder waar het was gebleven, na controle van het al gekopieerde deel",
   "Togli il parziale ({s})": "Gedeeltelijke kopie verwijderen ({s})",
   "allinea solo la data a sinistra": "alleen de datum links gelijkzetten",
+  "Il parziale non si può togliere adesso: il disco o il server non è raggiungibile": "De gedeeltelijke kopie kan nu niet worden verwijderd: de schijf of server is niet bereikbaar",
 };

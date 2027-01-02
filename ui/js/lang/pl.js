@@ -921,4 +921,5 @@ export default {
   "Riparte da dove era arrivato, dopo aver controllato la parte già copiata": "Wznawia od miejsca przerwania po sprawdzeniu już skopiowanej części",
   "Togli il parziale ({s})": "Usuń częściową kopię ({s})",
   "allinea solo la data a sinistra": "wyrównaj tylko datę po lewej",
+  "Il parziale non si può togliere adesso: il disco o il server non è raggiungibile": "Nie można teraz usunąć częściowej kopii: dysk lub serwer jest nieosiągalny",
 };

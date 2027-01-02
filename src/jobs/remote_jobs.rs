@@ -345,6 +345,16 @@ fn suspicious(e: &io::Error) -> bool {
     )
 }
 
+/// What a server answers of an unfinished copy: `None` when it is no good, an error when
+/// it may be the connection that failed.
+fn told<T>(answer: io::Result<T>) -> io::Result<Option<T>> {
+    match answer {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if suspicious(&e) => Err(e),
+        Err(_) => Ok(None),
+    }
+}
+
 impl Engine {
     pub(super) fn remote_run(&mut self) -> Step<()> {
         match self.spec.op {
@@ -607,6 +617,9 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn r_item(&mut self, ends: &Ends, src: &Path, meta: Option<Meta>, dest_dir: &Path, name: &str, moving: bool, top: bool) -> Step<()> {
         self.checkpoint()?;
+        if self.away(src, &dest_dir.join(name)) {
+            return Ok(());
+        }
         if self.leave_due() {
             self.let_go(&|item| r_leave(ends, item));
         }
@@ -948,7 +961,7 @@ impl Engine {
             return Ok((Box::new(LocalWriter(Followed(file, behind))), sums));
         }
         if let Some(mut record) = self.record(part, origin)
-            && let Ok(there) = ends.dst.stat(part)
+            && let Some(there) = told(ends.dst.stat(part))?
         {
             let blocks = (there.size / BLOCK).min(record.sums.len() as u64);
             if there.file && there.size <= record.origin.size && blocks > 0 {
@@ -971,18 +984,19 @@ impl Engine {
     }
 
     /// Reads the blocks of a file on a server again, those before `from` taken as good; how
-    /// many are, from its start. An error only when the job is cancelled.
+    /// many are, from its start. An error when the job is cancelled or the connection fails:
+    /// what is there may well be good, and stays for the next try.
     fn r_good_blocks(&mut self, ends: &Ends, part: &Path, from: usize, want: &[String]) -> io::Result<usize> {
         self.buf.resize(CHUNK, 0);
-        let Ok(mut file) = ends.dst.reader(part) else { return Ok(from) };
-        if file.seek(io::SeekFrom::Start(from as u64 * BLOCK)).is_err() {
+        let Some(mut file) = told(ends.dst.reader(part))? else { return Ok(from) };
+        if told(file.seek(io::SeekFrom::Start(from as u64 * BLOCK)))?.is_none() {
             return Ok(from);
         }
         self.free(from as u64 * BLOCK);
         let mut good = from;
         let mut sums = Sums::default();
         while good < want.len() {
-            let Ok(n @ 1..) = file.read(&mut self.buf) else { break };
+            let Some(n @ 1..) = told(file.read(&mut self.buf))? else { break };
             sums.add(&self.buf[..n]);
             // a read can end inside the next block
             while let Some(sum) = sums.list.get(good - from) {

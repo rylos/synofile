@@ -794,9 +794,12 @@ class JobDialog {
       this.dlg.close();
       retryAndOpen(this.job);
     };
-    $(".b-unpart", this.dlg).onclick = (e) => {
-      e.currentTarget.disabled = true; // until the NAS says it is gone
-      control(this.job, "unpart");
+    $(".b-unpart", this.dlg).onclick = async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true; // until the NAS says whether it is gone
+      this.job.stuck = false; // of the time before
+      if (await control(this.job, "unpart")) this.unpart = this.job.id;
+      else b.disabled = false;
     };
     $(".b-eject", this.dlg).onclick = () => {
       const drive = ejectable(this.job);
@@ -1179,7 +1182,11 @@ class JobDialog {
     // four buttons would not fit in a row
     if (kept) $(".b-open", d).hidden = true;
     setHTML($(".b-unpart", d), `${svg("trash")} ${t("Togli il parziale ({s})", { s: size(kept) })}`);
-    if (!kept) $(".b-unpart", d).disabled = false;
+    if (this.unpart === job.id && (!kept || job.stuck)) {
+      if (kept) toast(t("Il parziale non si può togliere adesso: il disco o il server non è raggiungibile"), { kind: "error", timeout: 7000 });
+      this.unpart = null;
+    }
+    if (!kept || job.stuck) $(".b-unpart", d).disabled = this.unpart === job.id;
     // no speed limit for uploads from this computer: the browser sends as fast as it can
     const noLimit = noBytes(job) || job.source === "local";
     $(".xf-foot .left", d).style.visibility = finished(job) ? "hidden" : "visible";

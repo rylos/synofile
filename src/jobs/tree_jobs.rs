@@ -233,6 +233,9 @@ impl Engine {
     /// Whether both sides of an item are still as the comparison saw them.
     fn as_compared(&mut self, ends: &Ends, src: &Path, target: &Path, expect: Option<Expect>) -> Step<Option<(Meta, Option<Meta>)>> {
         self.checkpoint()?;
+        if self.away(src, target) {
+            return Ok(None);
+        }
         let now = match ends.src.stat(src) {
             Ok(m) => m,
             Err(e) if ends.src.gone(src, &e) => return Err(self.lost(&e)),

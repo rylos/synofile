@@ -921,4 +921,5 @@ export default {
   "Riparte da dove era arrivato, dopo aver controllato la parte già copiata": "Sigue desde donde se quedó, tras comprobar la parte ya copiada",
   "Togli il parziale ({s})": "Quitar la copia parcial ({s})",
   "allinea solo la data a sinistra": "ajustar solo la fecha a la izquierda",
+  "Il parziale non si può togliere adesso: il disco o il server non è raggiungibile": "La copia parcial no se puede quitar ahora: no se puede acceder al disco o al servidor",
 };

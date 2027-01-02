@@ -691,4 +691,5 @@ export default {
   "Riparte da dove era arrivato, dopo aver controllato la parte già copiata": "Goes on from where it was, after checking the part already copied",
   "Togli il parziale ({s})": "Remove the partial copy ({s})",
   "allinea solo la data a sinistra": "align only the date on the left",
+  "Il parziale non si può togliere adesso: il disco o il server non è raggiungibile": "The partial copy cannot be removed now: its disk or server cannot be reached",
 };

@@ -330,6 +330,8 @@ struct Engine {
     /// the destination is on a disk that gets pulled out, and what was
     /// finished there and may not be written yet (not of a move)
     removable: bool,
+    /// its folder, and the number of the file system there when the job began
+    home: Option<(PathBuf, u64)>,
     /// that disk in /sys: gone once it is pulled out
     node: Option<PathBuf>,
     /// the unfinished copy in hand can be found there after that (`blocks_written`)
@@ -382,6 +384,7 @@ impl Engine {
             unwritten_bytes: 0,
             lost: HashMap::new(),
             removable: false,
+            home: None,
             node: None,
             rooted: false,
             ahead: writeback::Ahead::default(),
@@ -419,6 +422,20 @@ impl Engine {
 
     fn error(&mut self, path: &Path, e: &io::Error) {
         self.error_msg(path, self.why(e));
+    }
+
+    /// Whether the disk was pulled out with the job at work: what it still has to write would
+    /// go into the empty folder left where the disk was, on the volume of the system. Says so
+    /// of `src`.
+    pub(super) fn away(&mut self, src: &Path, target: &Path) -> bool {
+        let Some((dir, dev)) = &self.home else { return false };
+        if fs::metadata(dir).is_ok_and(|m| m.dev() == *dev) && self.node.as_ref().is_none_or(|n| n.exists()) {
+            return false;
+        }
+        self.error(src, &io::Error::from_raw_os_error(libc::ENODEV));
+        self.try_again(src, target, None);
+        self.files.set(src, FileState::Failed, &self.last_error);
+        true
     }
 
     /// `describe`, but a disk pulled out is called that, whatever error it gave.
@@ -751,11 +768,12 @@ impl Engine {
             self.fatal = Some(describe(&io::Error::from_raw_os_error(libc::ENODEV)));
             return Ok(());
         }
-        let dev = there.and_then(|d| fs::metadata(d).ok()).map(|m| m.dev());
+        let home = there.and_then(|d| Some((d.to_path_buf(), fs::metadata(d).ok()?.dev())));
         let Some(dest) = dest.filter(|d| super::queue::removable(d)) else { return self.work() };
         self.removable = true;
         // (none for file systems with no disk number of their own, as btrfs)
-        self.node = dev.map(|d| PathBuf::from(format!("/sys/dev/block/{}:{}", libc::major(d), libc::minor(d)))).filter(|n| n.exists());
+        self.node = home.as_ref().map(|(_, d)| PathBuf::from(format!("/sys/dev/block/{}:{}", libc::major(*d), libc::minor(*d)))).filter(|n| n.exists());
+        self.home = home;
         if let Some(id) = disk {
             emit(&Event::Disk { id });
         }
@@ -1198,6 +1216,9 @@ impl Engine {
     /// destination's shared folder has one. False: skip the item.
     fn sync_ready(&mut self, src: &Path, target: &Path, expect: Option<&super::protocol::Expect>) -> Step<bool> {
         self.checkpoint()?;
+        if self.away(src, target) {
+            return Ok(false);
+        }
         let changed = t!("cambiato dopo il confronto: saltato", "changed after the comparison: skipped");
         let seen = |m: &Metadata| super::protocol::Seen { size: if m.is_dir() { 0 } else { m.len() }, mtime: m.mtime() };
         let Ok(src_meta) = fs::symlink_metadata(src) else {
@@ -1324,6 +1345,9 @@ impl Engine {
     /// One item of the tree: `src` lands in `dest_dir` as `name`.
     fn item(&mut self, src: &Path, dest_dir: &Path, name: &OsStr, moving: bool, top: bool) -> Step<()> {
         self.checkpoint()?;
+        if self.away(src, &dest_dir.join(name)) {
+            return Ok(());
+        }
         if self.leave_due() {
             self.let_go(&leave);
         }

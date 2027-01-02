@@ -921,4 +921,5 @@ export default {
   "Riparte da dove era arrivato, dopo aver controllato la parte già copiata": "Macht dort weiter, wo es aufhörte, nachdem der bereits kopierte Teil geprüft wurde",
   "Togli il parziale ({s})": "Teilkopie entfernen ({s})",
   "allinea solo la data a sinistra": "nur das Datum links angleichen",
+  "Il parziale non si può togliere adesso: il disco o il server non è raggiungibile": "Die Teilkopie kann jetzt nicht entfernt werden: Datenträger oder Server ist nicht erreichbar",
 };
