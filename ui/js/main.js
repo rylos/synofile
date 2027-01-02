@@ -209,7 +209,7 @@ class App {
     if (job.op === "delete") for (const p of job.info.sources) dirs.add("/" + p.split("/")[1]);
     if (job.info.dest) dirs.add(job.info.dest);
     // a synchronization wrote anywhere under its destination
-    if (job.op === "sync") for (const p of this.allPanes()) if (p.path.startsWith(job.info.dest + "/")) dirs.add(p.path);
+    if (job.op === "sync" || job.op === "dates") for (const p of this.allPanes()) if (p.path.startsWith(job.info.dest + "/")) dirs.add(p.path);
     // permissions may have changed in all that the folders hold
     if (job.op === "perms") for (const p of this.allPanes()) if (job.info.sources.some((s) => p.path === s || p.path.startsWith(s + "/"))) dirs.add(p.path);
     this.refreshFolders([...dirs]);

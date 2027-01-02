@@ -17,11 +17,24 @@ pub enum Op {
     Extract,
     /// after a restart: the temporary files of an interrupted job go
     Cleanup,
+    /// unfinished copies nobody wants any more go (`Spec::resume`)
+    Forget,
     /// folder synchronization: `members`, paths under the one source,
     /// copied into `dest` at the same paths, replacing what is there
     Sync,
+    /// one folder against another (`sources[0]` and `dest`): nothing is written
+    Compare,
+    /// `members` of `dest` get the date of those of the source (as `Sync`)
+    Dates,
     /// the permissions of items on an SFTP server (`Spec::mode`)
     Perms,
+}
+
+impl Op {
+    /// Whether a job cut short may leave temporary files in its destination.
+    pub fn leaves_files(self) -> bool {
+        !matches!(self, Op::Delete | Op::Perms | Op::Compare | Op::Dates | Op::Forget)
+    }
 }
 
 /// A change of permissions: only the bits of `mask` change, to those of `bits`.
@@ -73,6 +86,9 @@ pub struct Spec {
     pub dest: Option<PathBuf>,
     #[serde(default)]
     pub conflict: Policy,
+    /// the removable disk `dest` was on when the job first ran: a retry writes to no other
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<String>,
     #[serde(default)]
     pub verify: bool,
     /// bytes per second, 0 for no limit
@@ -115,6 +131,15 @@ pub struct Spec {
     /// perms: what changes
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<Mode>,
+    /// compare: the files of one size are read
+    #[serde(default)]
+    pub contents: bool,
+    /// unfinished copies this job may go on with (`partial`); for `Forget`, the ones to remove
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resume: Vec<super::partial::Record>,
+    /// every unfinished copy there is: not to be written over nor cleaned up
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keep: Vec<PathBuf>,
     /// the remote connections the paths name (`/:<id>/…`), secrets included
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remotes: Vec<crate::remote::Conn>,
@@ -230,6 +255,16 @@ pub enum Event {
     /// an item that can be tried again
     Again(Pair),
     Landed(Landed),
+    /// the destination is on this disk, which gets pulled out
+    Disk { id: String },
+    /// a large copy begins, or goes on from the blocks it has
+    Partial(super::partial::Record),
+    /// one more block of it is written
+    Block { part: PathBuf, sum: String },
+    /// it is finished, or gone
+    Whole { part: PathBuf },
+    /// what a comparison found (`compare::Compared::json`)
+    Compared { found: serde_json::Value },
     Done { status: Status, msg: String },
 }
 
@@ -349,6 +384,10 @@ mod tests {
             expect: Vec::new(),
             into: Vec::new(),
             mode: None,
+            contents: false,
+            resume: Vec::new(),
+            keep: Vec::new(),
+            disk: None,
             remotes: vec![conn],
             pairs: Vec::new(),
             roots: Vec::new(),

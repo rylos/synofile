@@ -601,6 +601,7 @@ dialog.dlg.wide.rename-dlg { max-width: min(96vw, 1180px); width: 1180px; }
 .sync-dlg .sync-item:has(input:not(:checked)) .sync-arrow { opacity: .45; }
 .sync-dlg .act-none { color: var(--muted); }
 .sync-dlg .sync-path { font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-dlg .sync-path em { font: 11px var(--font, inherit); font-style: normal; color: var(--muted); margin-left: 6px; }
 .sync-dlg .sync-side { color: var(--faint); font-size: 11px; white-space: nowrap; min-width: 150px; text-align: right; }
 @media (max-width: 700px) { .sync-dlg .sync-side { display: none; } .sync-dlg .sync-item { grid-template-columns: 16px 26px 1fr; } }
 .hint { color: var(--faint); font-size: 12px; }

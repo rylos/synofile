@@ -105,7 +105,6 @@
  "i duplicati si cercano in una cartella": "duplicaten worden in een map gezocht",
  "i duplicati non si cercano dentro un archivio": "binnen een archief worden geen duplicaten gezocht",
  "dentro un archivio non si sincronizza": "binnen een archief wordt niet gesynchroniseerd",
- "la sincronizzazione è tra cartelle del NAS": "synchronisatie gaat tussen mappen van de NAS",
  "si confrontano due cartelle": "er worden twee mappen vergeleken",
  "sincronizzazione non valida": "ongeldige synchronisatie",
  "una cartella non si sincronizza con una che contiene o che sta dentro di lei": "een map wordt niet gesynchroniseerd met een map erin of eromheen",
@@ -135,5 +134,12 @@
  "l'archivio contiene nomi che questo disco non accetta: copialo prima in una cartella del NAS": "het archief bevat namen die deze schijf niet accepteert: kopieer het eerst naar een map op de NAS",
  "i permessi si cambiano solo sui server SFTP": "rechten kunnen alleen op SFTP-servers worden gewijzigd",
  "il disco non ha scritto tutto: {}": "de schijf heeft niet alles weggeschreven: {}",
- "è cambiato nel frattempo: resta dov'è": "intussen gewijzigd: blijft waar het is"
+ "è cambiato nel frattempo: resta dov'è": "intussen gewijzigd: blijft waar het is",
+ "cambiato durante il confronto": "gewijzigd tijdens het vergelijken",
+ "collegamento o file speciale: non confrontato": "koppeling of speciaal bestand: niet vergeleken",
+ "confronto non trovato: ripetilo": "vergelijking niet gevonden: voer deze opnieuw uit",
+ "la data non è stata accettata": "de datum is niet geaccepteerd",
+ "la data non è stata accettata per {} file: al prossimo confronto risulteranno diversi": "de datum is voor {} bestanden niet geaccepteerd: bij de volgende vergelijking zijn ze verschillend",
+ "si sincronizza con un server una cartella del NAS, non due server tra loro": "een map van de NAS wordt met een server gesynchroniseerd, niet twee servers met elkaar",
+ "l'originale è cambiato durante la copia": "het origineel is tijdens het kopiëren gewijzigd"
 }

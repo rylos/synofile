@@ -17,15 +17,17 @@ export function h(html) {
 }
 
 // ---- toasts ----
-export function toast(message, { kind = "info", action, onAction, timeout = 4200 } = {}) {
+/** `more`: a second button, [label, what it does]. */
+export function toast(message, { kind = "info", action, onAction, more, timeout = 4200 } = {}) {
   const icon = kind === "error" ? "alert" : kind === "ok" ? "check" : "info";
-  const el = h(`<div class="toast ${kind}">${svg(icon)}<span class="msg">${esc(message)}</span>${action ? `<button>${esc(action)}</button>` : ""}</div>`);
+  const buttons = [action && [action, onAction], more].filter(Boolean);
+  const el = h(`<div class="toast ${kind}">${svg(icon)}<span class="msg">${esc(message)}</span>${buttons.map(([label]) => `<button>${esc(label)}</button>`).join("")}</div>`);
   $("#toasts").append(el);
   const close = () => el.remove();
-  if (action) el.querySelector("button").onclick = () => {
+  el.querySelectorAll("button").forEach((b, i) => (b.onclick = () => {
     close();
-    onAction?.();
-  };
+    buttons[i][1]?.();
+  }));
   setTimeout(close, timeout);
   return close;
 }

@@ -105,7 +105,6 @@
  "i duplicati si cercano in una cartella": "les doublons se cherchent dans un dossier",
  "i duplicati non si cercano dentro un archivio": "pas de recherche de doublons dans une archive",
  "dentro un archivio non si sincronizza": "rien ne se synchronise à l'intérieur d'une archive",
- "la sincronizzazione è tra cartelle del NAS": "la synchronisation se fait entre dossiers du NAS",
  "si confrontano due cartelle": "on compare deux dossiers",
  "sincronizzazione non valida": "synchronisation non valide",
  "una cartella non si sincronizza con una che contiene o che sta dentro di lei": "un dossier ne se synchronise pas avec un dossier qu'il contient ou qui le contient",
@@ -135,5 +134,12 @@
  "l'archivio contiene nomi che questo disco non accetta: copialo prima in una cartella del NAS": "l'archive contient des noms que ce disque n'accepte pas : copiez-la d'abord dans un dossier du NAS",
  "i permessi si cambiano solo sui server SFTP": "les permissions ne se modifient que sur les serveurs SFTP",
  "il disco non ha scritto tutto: {}": "le disque n'a pas tout écrit : {}",
- "è cambiato nel frattempo: resta dov'è": "modifié entre-temps : reste à sa place"
+ "è cambiato nel frattempo: resta dov'è": "modifié entre-temps : reste à sa place",
+ "cambiato durante il confronto": "modifié pendant la comparaison",
+ "collegamento o file speciale: non confrontato": "lien ou fichier spécial : non comparé",
+ "confronto non trovato: ripetilo": "comparaison introuvable : relancez-la",
+ "la data non è stata accettata": "la date n'a pas été acceptée",
+ "la data non è stata accettata per {} file: al prossimo confronto risulteranno diversi": "la date n'a pas été acceptée pour {} fichiers : la prochaine comparaison les verra différents",
+ "si sincronizza con un server una cartella del NAS, non due server tra loro": "on synchronise un dossier du NAS avec un serveur, pas deux serveurs entre eux",
+ "l'originale è cambiato durante la copia": "l'original a changé pendant la copie"
 }

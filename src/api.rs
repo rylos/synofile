@@ -91,6 +91,19 @@ fn route(req: &Request, out: &mut impl Write) -> Result<(), ApiError> {
             let since: u64 = req.param("since").and_then(|s| s.parse().ok()).unwrap_or(0);
             reply(out, &ask_daemon(&json!({ "cmd": "files", "user": user.name, "id": id, "since": since, "lang": crate::lang::code() }))?)
         }
+        "jobs/found" => {
+            package_only()?;
+            let id: u64 = req.param("id").and_then(|s| s.parse().ok()).unwrap_or(0);
+            reply(out, &ask_daemon(&json!({ "cmd": "found", "user": user.name, "id": id, "lang": crate::lang::code() }))?)
+        }
+        "jobs/busy" => {
+            // before a disk is ejected: whether anybody's transfer still works on it
+            method(req, "POST")?;
+            let names: Vec<String> = req.json()?;
+            let dirs: Vec<PathBuf> = shares::all(&user).into_iter().filter(|s| names.contains(&s.name)).map(|s| s.path).collect();
+            package_only()?;
+            reply(out, &ask_daemon(&json!({ "cmd": "busy", "dirs": dirs }))?)
+        }
         "jobs/control" => {
             method(req, "POST")?;
             package_only()?;
@@ -249,13 +262,16 @@ struct NewJob {
     /// perms: what changes
     #[serde(default)]
     mode: Option<crate::jobs::protocol::Mode>,
+    /// compare: the files of one size are read
+    #[serde(default)]
+    contents: bool,
 }
 
 fn job_spec(shares: &[Share], conns: &[crate::remote::Conn], user: &str, body: &NewJob) -> Result<Spec, ApiError> {
     if body.sources.is_empty() {
         return Err(ApiError::bad_request(t!("nessun elemento selezionato", "nothing selected")));
     }
-    if body.op == Op::Cleanup {
+    if matches!(body.op, Op::Cleanup | Op::Forget) {
         return Err(ApiError::bad_request("invalid operation"));
     }
     let mut sources = Vec::new();
@@ -274,12 +290,14 @@ fn job_spec(shares: &[Share], conns: &[crate::remote::Conn], user: &str, body: &
             Ok((crate::remote::join(&id, &parts), top))
         }))
     };
-    if body.op == Op::Sync {
-        if body.sources.len() != 1 || body.members.is_empty() || !(body.into.is_empty() || body.into.len() == body.members.len()) {
+    // the jobs on two folders, whole shared folders too
+    let two = matches!(body.op, Op::Sync | Op::Compare | Op::Dates);
+    if two {
+        if body.sources.len() != 1 || (body.op != Op::Compare && body.members.is_empty()) || !(body.into.is_empty() || body.into.len() == body.members.len()) {
             return Err(ApiError::bad_request(t!("sincronizzazione non valida", "invalid synchronization")));
         }
-        if body.sources.iter().chain(&body.dest).any(|p| crate::remote::split(p).is_some()) {
-            return Err(ApiError::bad_request(t!("la sincronizzazione è tra cartelle del NAS", "synchronization is between folders of the NAS")));
+        if body.sources.iter().chain(&body.dest).all(|p| crate::remote::split(p).is_some()) {
+            return Err(ApiError::bad_request(t!("si sincronizza con un server una cartella del NAS, non due server tra loro", "a folder of the NAS is synchronized with a server, not two servers with each other")));
         }
     }
     if body.op == Op::Perms {
@@ -318,7 +336,7 @@ fn job_spec(shares: &[Share], conns: &[crate::remote::Conn], user: &str, body: &
     for vpath in &body.sources {
         if let Some(found) = remote_path(vpath) {
             let (path, top) = found?;
-            if top {
+            if top && !(two && crate::remote::split(vpath).is_some_and(|r| r.is_ok_and(|(_, parts)| !parts.is_empty()))) {
                 return Err(ApiError::bad_request(t!("una cartella condivisa non si copia, sposta o elimina da qui", "a shared folder cannot be copied, moved or deleted from here")));
             }
             sources.push(path);
@@ -326,7 +344,7 @@ fn job_spec(shares: &[Share], conns: &[crate::remote::Conn], user: &str, body: &
         }
         let r = shares::resolve(shares, vpath)?;
         // a synchronization reads a whole shared folder, it does not move it
-        if r.is_root() && body.op != Op::Sync {
+        if r.is_root() && !two {
             return Err(ApiError::bad_request(t!("una cartella condivisa non si copia, sposta o elimina da qui", "a shared folder cannot be copied, moved or deleted from here")));
         }
         if body.op == Op::Delete && !body.permanent && r.share.recycle {
@@ -359,7 +377,7 @@ fn job_spec(shares: &[Share], conns: &[crate::remote::Conn], user: &str, body: &
     if let Some(name) = &body.name {
         shares::valid_name(name)?;
     }
-    if body.op == Op::Sync
+    if two
         && let Some(d) = &dest
         && (d.starts_with(&sources[0]) || sources[0].starts_with(d))
     {
@@ -368,6 +386,7 @@ fn job_spec(shares: &[Share], conns: &[crate::remote::Conn], user: &str, body: &
     // a synchronization puts what it replaces into the destination's recycle bin
     if body.op == Op::Sync
         && let Some(d) = &body.dest
+        && crate::remote::split(d).is_none()
     {
         let r = shares::resolve(shares, d)?;
         if r.share.recycle {
@@ -398,6 +417,10 @@ fn job_spec(shares: &[Share], conns: &[crate::remote::Conn], user: &str, body: &
         expect: body.expect.clone(),
         into: body.into.iter().map(|m| valid_member(m)).collect::<Result<_, _>>()?,
         mode: body.mode,
+        contents: body.contents,
+        resume: Vec::new(),
+        keep: Vec::new(),
+        disk: None,
         remotes,
         pairs: Vec::new(),
         roots: Vec::new(),

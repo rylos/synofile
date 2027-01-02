@@ -592,7 +592,7 @@ impl transfer::UploadStore for RemoteUpload<'_> {
         }
         self.fs.rename(&self.part, &self.target)?;
         if let Some(mtime) = self.mtime.get() {
-            self.fs.set_mtime(&self.target, mtime);
+            let _ = self.fs.set_mtime(&self.target, mtime);
         }
         Ok(())
     }

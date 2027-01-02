@@ -35,7 +35,7 @@ impl Uses {
     pub fn of(spec: &Spec) -> Self {
         let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
         // a synchronization works in its two folders, wherever they lead
-        let sources: Vec<PathBuf> = real(spec.sources.clone(), spec.op == Op::Sync);
+        let sources: Vec<PathBuf> = real(spec.sources.clone(), matches!(spec.op, Op::Sync | Op::Compare | Op::Dates));
         let dest = spec.dest.clone().map(|d| real(vec![d], true).remove(0));
         let mut writes = HashSet::new();
         let mut into = HashSet::new();
@@ -54,7 +54,9 @@ impl Uses {
                     };
                     writes.extend(sources.iter().filter_map(|s| s.file_name()).map(|n| d.join(name(n))));
                 }
-                Op::Sync => {
+                // read like the other folder (see below)
+                Op::Compare => {}
+                Op::Sync | Op::Dates => {
                     writes.insert(d.clone());
                 }
                 _ => {
@@ -65,7 +67,7 @@ impl Uses {
         Self {
             replaces: existing(writes.iter().cloned().collect()),
             keys: keys(spec, &sources, dest.as_deref(), &mounts),
-            reads: sources.into_iter().collect(),
+            reads: sources.into_iter().chain(dest.filter(|_| spec.op == Op::Compare)).collect(),
             writes,
             into,
             removes: matches!(spec.op, Op::Move | Op::Delete | Op::Perms),
@@ -95,6 +97,11 @@ impl Uses {
         self.needs(other) || other.needs(self)
     }
 
+    /// Whether the job works anywhere in `dirs` (the folders of a disk about to be ejected).
+    pub fn inside(&self, dirs: &HashSet<PathBuf>) -> bool {
+        [&self.reads, &self.writes, &self.into].iter().any(|paths| under(paths, dirs))
+    }
+
     /// Whether the two would keep the same disk or server busy.
     pub fn shares(&self, other: &Uses) -> bool {
         self.keys.iter().any(|k| other.keys.contains(k))
@@ -109,6 +116,11 @@ fn under(paths: &HashSet<PathBuf>, tops: &HashSet<PathBuf>) -> bool {
 /// Whether a path of one set is, holds or is inside a path of the other.
 fn touch(a: &HashSet<PathBuf>, b: &HashSet<PathBuf>) -> bool {
     under(a, b) || under(b, a)
+}
+
+/// `dirs` with their links followed, as the paths in `Uses` are.
+pub fn real_dirs(dirs: Vec<PathBuf>) -> HashSet<PathBuf> {
+    real(dirs, true).into_iter().collect()
 }
 
 /// The paths with the links in their folders followed, so that two names of
@@ -164,13 +176,13 @@ fn real_dir(dir: &Path) -> PathBuf {
 /// A disk counts where it is written to; where it is only read from, when two
 /// readers get in each other's way: a spinning disk, a USB drive, a server.
 fn keys(spec: &Spec, sources: &[PathBuf], dest: Option<&Path>, mounts: &str) -> Vec<String> {
-    if matches!(spec.op, Op::Delete | Op::Cleanup | Op::Perms) || at_once(spec, sources, dest, mounts) {
+    if matches!(spec.op, Op::Delete | Op::Cleanup | Op::Perms | Op::Dates) || at_once(spec, sources, dest, mounts) {
         return Vec::new();
     }
     let mut dirs: Vec<(&Path, bool)> = sources.iter().filter_map(|s| s.parent()).map(|d| (d, false)).collect();
     dirs.sort();
     dirs.dedup();
-    dirs.extend(dest.map(|d| (d, true)));
+    dirs.extend(dest.map(|d| (d, spec.op != Op::Compare)));
     let mut out = Vec::new();
     for (dir, written) in dirs {
         for key in place_keys(dir, written, &spec.remotes, mounts) {
@@ -403,6 +415,10 @@ mod tests {
         assert!(!uses("copy", &["/v2/bk/old"], Some("/v3")).needs(&copy));
         // two readers do not get in each other's way
         assert!(!uses("copy", &["/v1/films/a"], Some("/v3")).needs(&copy));
+        // a comparison only reads, both folders
+        let look = uses("compare", &["/v1/films"], Some("/v2/bk"));
+        assert!(look.needs(&copy) && !look.needs(&uses("copy", &["/v1/films/a"], Some("/v3"))));
+        assert!(uses("delete", &["/v2/bk/old"], None).needs(&look) && !uses("compare", &["/v2/bk"], Some("/v1/films")).needs(&look));
         // a file is not replaced while it is read
         assert!(uses("copy", &["/v3/a"], Some("/v1/films")).needs(&copy));
         assert!(!uses("copy", &["/v3/n"], Some("/v1/films")).needs(&copy));

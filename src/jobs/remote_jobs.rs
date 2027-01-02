@@ -10,24 +10,25 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use super::{CHUNK, Cancelled, ConflictInfo, Decision, Engine, FileState, Leaving, Op, Pair, Policy, Seen, Side, Step, hold, in_use, part_name};
+use super::{CHUNK, Cancelled, ConflictInfo, Decision, Engine, FileState, Leaving, Op, Pair, Policy, Seen, Side, Step, hold, in_use};
+use crate::jobs::partial::{self, BLOCK, Origin, Sums};
 use crate::fsops::describe;
 use crate::jobs::writeback::{Behind, Followed};
 use crate::remote::{self, Fs};
 
 /// What a copy needs to know of an item, on either side.
 #[derive(Clone, Copy)]
-struct Meta {
-    dir: bool,
-    file: bool,
-    size: u64,
-    mtime: i64,
+pub(super) struct Meta {
+    pub(super) dir: bool,
+    pub(super) file: bool,
+    pub(super) size: u64,
+    pub(super) mtime: i64,
     /// a server's folder reached through a link (`remote::Entry::link`): never gone into
-    link: bool,
+    pub(super) link: bool,
 }
 
 impl Meta {
@@ -36,8 +37,12 @@ impl Meta {
     }
 }
 
+/// What is read from either side.
+pub(super) trait Source: Read + Seek {}
+impl<T: Read + Seek + ?Sized> Source for T {}
+
 /// One side of a job.
-enum End {
+pub(super) enum End {
     Local,
     Remote(Box<dyn Fs>),
 }
@@ -70,7 +75,7 @@ impl End {
         Ok(End::Remote(conn.connect()?))
     }
 
-    fn stat(&self, p: &Path) -> io::Result<Meta> {
+    pub(super) fn stat(&self, p: &Path) -> io::Result<Meta> {
         match self {
             End::Local => fs::symlink_metadata(p).map(|m| local_meta(&m)),
             End::Remote(fs) => fs.stat(&parts(p)).map(|e| remote_meta(&e)),
@@ -88,7 +93,7 @@ impl End {
 
     /// Whether `e`, met at `path`, means the server is out of reach: it does
     /// not answer about the folder of `path` either.
-    fn gone(&self, path: &Path, e: &io::Error) -> bool {
+    pub(super) fn gone(&self, path: &Path, e: &io::Error) -> bool {
         let End::Remote(fs) = self else { return false };
         if !suspicious(e) {
             return false;
@@ -102,12 +107,12 @@ impl End {
         asked.is_err_and(|e| suspicious(&e))
     }
 
-    fn is_remote(&self) -> bool {
+    pub(super) fn is_remote(&self) -> bool {
         matches!(self, End::Remote(_))
     }
 
     /// The items of a folder, sorted by name.
-    fn list(&self, p: &Path) -> io::Result<Vec<(String, Meta)>> {
+    pub(super) fn list(&self, p: &Path) -> io::Result<Vec<(String, Meta)>> {
         let mut items: Vec<(String, Meta)> = match self {
             End::Local => {
                 let mut out = Vec::new();
@@ -131,7 +136,7 @@ impl End {
 
     /// A file open for reading; of one on a server, also its size and date as
     /// `seen` gives them.
-    fn reader_seen(&self, p: &Path) -> io::Result<(Box<dyn Read>, Option<Stamp>)> {
+    fn reader_seen(&self, p: &Path) -> io::Result<(Box<dyn Source>, Option<Stamp>)> {
         Ok(match self {
             End::Local => (self.reader(p)?, None),
             End::Remote(fs) => {
@@ -145,18 +150,19 @@ impl End {
 
     /// Size and date of a file on a server, the date's fraction of a second
     /// apart: asked by opening it, as the listing `stat` reads may be late.
-    fn seen(&self, p: &Path) -> io::Result<Option<Stamp>> {
+    pub(super) fn seen(&self, p: &Path) -> io::Result<Option<Stamp>> {
         Ok(self.reader_seen(p)?.1)
     }
 
-    fn reader(&self, p: &Path) -> io::Result<Box<dyn Read>> {
+    pub(super) fn reader(&self, p: &Path) -> io::Result<Box<dyn Source>> {
         Ok(match self {
             End::Local => Box::new(File::open(p)?),
             End::Remote(fs) => Box::new(fs.reader(&parts(p))?),
         })
     }
 
-    fn writer(&self, p: &Path) -> io::Result<Box<dyn remote::Writer>> {
+    /// A new file; or the rest, from `at` on, of one there already.
+    fn writer(&self, p: &Path, at: Option<u64>) -> io::Result<Box<dyn remote::Writer>> {
         Ok(match self {
             End::Local => {
                 let file = OpenOptions::new().write(true).create_new(true).mode(0o666).open(p)?;
@@ -164,12 +170,12 @@ impl End {
                 hold(&file);
                 Box::new(LocalWriter(Followed(file, Behind::new())))
             }
-            End::Remote(fs) => fs.writer(&parts(p), None)?,
+            End::Remote(fs) => fs.writer(&parts(p), at)?,
         })
     }
 
     /// The folders of `dir` missing below `top`, which is there.
-    fn mkdirs(&self, dir: &Path, top: &Path) -> io::Result<()> {
+    pub(super) fn mkdirs(&self, dir: &Path, top: &Path) -> io::Result<()> {
         if dir == top || !dir.starts_with(top) || self.stat(dir).is_ok_and(|m| m.dir) {
             return Ok(());
         }
@@ -202,16 +208,28 @@ impl End {
         }
     }
 
-    fn set_mtime(&self, p: &Path, mtime: i64) {
+    fn set_mtime(&self, p: &Path, mtime: i64) -> io::Result<()> {
         match self {
             End::Local => {
-                let Ok(path) = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()) else { return };
+                let path = std::ffi::CString::new(p.as_os_str().as_encoded_bytes())?;
                 let times = [libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT }, libc::timespec { tv_sec: mtime as _, tv_nsec: 0 }];
                 // SAFETY: a C string and two timespecs
-                unsafe { libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), libc::AT_SYMLINK_NOFOLLOW) };
+                if unsafe { libc::utimensat(libc::AT_FDCWD, path.as_ptr(), times.as_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
             }
             End::Remote(fs) => fs.set_mtime(&parts(p), mtime),
         }
+    }
+
+    /// Sets the date and looks: some servers say yes and keep their own.
+    pub(super) fn set_date(&self, p: &Path, mtime: i64) -> io::Result<()> {
+        self.set_mtime(p, mtime)?;
+        if crate::compare::same_time(self.stat(p)?.mtime, mtime) {
+            return Ok(());
+        }
+        Err(io::Error::other(t!("la data non è stata accettata", "the date was not accepted")))
     }
 
     fn space(&self, p: &Path) -> Option<(u64, u64)> {
@@ -253,18 +271,36 @@ impl remote::Writer for LocalWriter {
     }
 }
 
+/// What a large file on a server was when it was opened (one of the NAS is asked itself).
+fn r_origin(src: &Path, opened: &Option<Stamp>) -> Option<Origin> {
+    match opened {
+        Some((seen, part)) => Some(Origin { src: src.to_path_buf(), size: seen.size, mtime: seen.mtime, part: *part, inode: None }),
+        None => {
+            let file = File::open(src).ok()?;
+            let m = file.metadata().ok()?;
+            Some(Origin::of(src, &file, &m))
+        }
+    }
+}
+
 /// Size and date of a file on a server when it was opened, the date's fraction
 /// of a second apart.
-type Stamp = (Seen, i64);
+pub(super) type Stamp = (Seen, i64);
 
 /// The two sides of a transfer.
-struct Ends {
-    src: End,
-    dst: End,
+pub(super) struct Ends {
+    pub(super) src: End,
+    pub(super) dst: End,
     /// a move inside one server, which renamed so far
     renames: Cell<bool>,
     /// the server of the originals was found out of reach
     gone: Cell<bool>,
+}
+
+impl Ends {
+    pub(super) fn new(src: End, dst: End) -> Self {
+        Self { src, dst, renames: Cell::new(false), gone: Cell::new(false) }
+    }
 }
 
 /// The original of `item` goes, on either side.
@@ -319,19 +355,19 @@ impl Engine {
                 self.r_perms(&end)
             }
             // nothing of an interrupted copy is cleaned on a server
-            Op::Cleanup => Ok(()),
+            // nor does it come here: no path of it is a source
+            Op::Cleanup | Op::Forget => Ok(()),
             Op::Compress | Op::Extract => {
                 self.fatal = Some(t!("archivi: copia prima i file sul NAS", "archives: copy the files to the NAS first"));
                 Ok(())
             }
-            Op::Sync => {
-                self.fatal = Some(t!("la sincronizzazione è tra cartelle del NAS", "synchronization is between folders of the NAS"));
-                Ok(())
-            }
+            Op::Sync => self.r_sync(),
+            Op::Compare => self.compare(),
+            Op::Dates => self.dates(),
         }
     }
 
-    fn connect(&mut self, path: &Path) -> Option<End> {
+    pub(super) fn connect(&mut self, path: &Path) -> Option<End> {
         match End::open(path, &self.spec.remotes) {
             Ok(end) => Some(end),
             Err(e) => {
@@ -343,7 +379,7 @@ impl Engine {
 
     /// Stops the job: a server is out of reach, the next items would only wait
     /// for it one by one. `Cancelled` carries it up; the job ends failed.
-    fn lost(&mut self, e: &io::Error) -> Cancelled {
+    pub(super) fn lost(&mut self, e: &io::Error) -> Cancelled {
         self.fatal = Some(t!("il server non risponde più: {}", "the server no longer answers: {}", describe(e)));
         Cancelled
     }
@@ -453,14 +489,14 @@ impl Engine {
         result
     }
 
-    fn r_room(&mut self, ends: &Ends, dest: &Path) -> bool {
+    pub(super) fn r_room(&mut self, ends: &Ends, dest: &Path) -> bool {
         // renamed inside one share: no data to make room for
         let share = |p: &Path| parts(p).into_iter().next();
         if ends.renames.get() && self.spec.sources.iter().all(|s| share(s) == share(dest)) {
             return true;
         }
         match ends.dst.space(dest) {
-            Some((free, _)) if free < self.p.bytes_total => {
+            Some((free, _)) if free.saturating_add(self.already()) < self.p.bytes_total => {
                 self.fatal = Some(t!("spazio insufficiente: servono {}, liberi {}", "not enough space: {} needed, {} free", super::human(self.p.bytes_total), super::human(free)));
                 false
             }
@@ -527,7 +563,7 @@ impl Engine {
         Ok(())
     }
 
-    fn r_scan(&mut self, ends: &Ends, sources: &[PathBuf]) -> Step<()> {
+    pub(super) fn r_scan(&mut self, ends: &Ends, sources: &[PathBuf]) -> Step<()> {
         self.p.phase = "scan".into();
         self.p.scanning = true;
         let mut stack: Vec<(PathBuf, Option<Meta>)> = sources.iter().rev().map(|s| (s.clone(), None)).collect();
@@ -569,7 +605,7 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn r_item(&mut self, ends: &Ends, src: &Path, meta: Option<Meta>, dest_dir: &Path, name: &str, moving: bool, top: bool) -> Step<()> {
+    pub(super) fn r_item(&mut self, ends: &Ends, src: &Path, meta: Option<Meta>, dest_dir: &Path, name: &str, moving: bool, top: bool) -> Step<()> {
         self.checkpoint()?;
         if self.leave_due() {
             self.let_go(&|item| r_leave(ends, item));
@@ -709,14 +745,14 @@ impl Engine {
         Ok(())
     }
 
-    fn r_skip(&mut self, meta: Meta) {
+    pub(super) fn r_skip(&mut self, meta: Meta) {
         self.p.skipped += 1;
         self.p.files_done += 1;
         self.p.bytes_done += meta.size;
         self.p.bytes_free += meta.size;
     }
 
-    fn r_skip_tree(&mut self, ends: &Ends, root: &Path) {
+    pub(super) fn r_skip_tree(&mut self, ends: &Ends, root: &Path) {
         let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {
             for (n, m) in ends.src.list(&dir).unwrap_or_default() {
@@ -789,7 +825,7 @@ impl Engine {
             self.r_item(ends, &src.join(&name), Some(m), &target, names.get(&name).unwrap_or(&name), moving, false)?;
         }
         if created {
-            ends.dst.set_mtime(&target, meta.mtime);
+            let _ = ends.dst.set_mtime(&target, meta.mtime);
         }
         if moving {
             let item = Leaving { src: src.to_path_buf(), target, dir: true, seen: Seen { size: 0, mtime: meta.mtime }, nsec: None };
@@ -839,31 +875,51 @@ impl Engine {
     /// Through a hidden temporary name beside the target, renamed into
     /// place when complete.
     fn r_file(&mut self, ends: &Ends, src: &Path, meta: Meta, target: &Path, replace: bool) -> io::Result<Option<Stamp>> {
-        let dir = target.parent().unwrap_or(Path::new("/"));
-        let part = dir.join(part_name(target.file_name().unwrap_or_default()));
+        let part = self.part_for(src, target);
         let (mut input, opened) = ends.src.reader_seen(src)?;
         // the temporary file another live job holds is that job's, never taken away
         if !ends.dst.is_remote() && in_use(&part) {
             return Err(io::Error::from_raw_os_error(libc::EBUSY));
         }
-        let _ = ends.dst.remove(&part, false);
+        let origin = if meta.size >= BLOCK { r_origin(src, &opened) } else { None };
         // whether the two folders are one, reached by two ways (two connections to a server,
         // the NAS's own share): the temporary file then shows up beside the original, and to
         // replace that and then remove it would leave nothing
         let twin = src.with_file_name(part.file_name().unwrap_or_default());
-        let look = replace && self.spec.op == Op::Move && ends.src.stat(&twin).is_err();
-        let mut output = ends.dst.writer(&part)?;
-        let result = self.r_fill(&mut input, &mut output);
+        let before = self.record(&part, origin.as_ref()).is_some();
+        if !before {
+            let _ = ends.dst.remove(&part, false);
+        }
+        let look = replace && self.spec.op == Op::Move && (before || ends.src.stat(&twin).is_err());
+        let (mut output, sums) = self.r_open_part(ends, &part, origin.as_ref())?;
+        let begun = !sums.is_empty();
+        let result = self.r_fill(&mut *input, &mut *output, &part, origin.clone(), sums);
         drop(input);
-        let result = result.and_then(|hash| {
+        let result = result.and_then(|sums| {
             self.flushing(true);
             let ended = output.finish();
             self.flushing(false);
             ended?;
-            if let Some(hash) = hash {
-                self.r_verify(ends, &part, meta.size, hash)?;
+            if self.spec.verify {
+                let mut back = ends.dst.reader(&part)?;
+                self.read_back(&mut *back, meta.size, &sums)?;
             }
-            ends.dst.set_mtime(&part, meta.mtime);
+            Ok(())
+        });
+        if let Err(e) = result {
+            return Err(self.unfinished(e, || {
+                let _ = ends.dst.remove(&part, false);
+            }));
+        }
+        let result = (|| {
+            if begun && ends.src.reader_seen(src).ok().and_then(|(_, s)| r_origin(src, &s)) != origin {
+                return Err(io::Error::other(t!("l'originale è cambiato durante la copia", "the original changed while it was copied")));
+            }
+            if self.spec.op != Op::Sync {
+                let _ = ends.dst.set_mtime(&part, meta.mtime);
+            } else if ends.dst.set_date(&part, meta.mtime).is_err() {
+                self.undated += 1;
+            }
             if look {
                 match ends.src.stat(&twin) {
                     Ok(_) => return Err(io::Error::other(t!("è già in questa cartella, raggiunta per un'altra via: non spostato", "it is in this folder already, reached by another way: not moved"))),
@@ -872,11 +928,85 @@ impl Engine {
                 }
             }
             if replace { self.r_replace(ends, &part, target) } else { ends.dst.rename(&part, target) }
-        });
+        })();
         if result.is_err() {
             let _ = ends.dst.remove(&part, false);
         }
+        self.whole();
         result.map(|()| opened)
+    }
+
+    /// `open_part`, where a side is a server. On a server what is there is believed up to
+    /// the block before its end, and only that is read again: reading all of it would cost
+    /// as much as sending it. A copy with verification checks it all at the end; a move,
+    /// whose original goes, reads it all now.
+    fn r_open_part(&mut self, ends: &Ends, part: &Path, origin: Option<&Origin>) -> io::Result<(Box<dyn remote::Writer>, Vec<String>)> {
+        if !ends.dst.is_remote() {
+            let (file, sums) = self.open_part(part, origin)?;
+            let mut behind = Behind::new();
+            behind.hole(&file, sums.len() as u64 * BLOCK)?;
+            return Ok((Box::new(LocalWriter(Followed(file, behind))), sums));
+        }
+        if let Some(mut record) = self.record(part, origin)
+            && let Ok(there) = ends.dst.stat(part)
+        {
+            let blocks = (there.size / BLOCK).min(record.sums.len() as u64);
+            if there.file && there.size <= record.origin.size && blocks > 0 {
+                self.p.step = "resume".into();
+                self.emit_progress(true);
+                record.sums.truncate(blocks as usize);
+                let from = if self.spec.op == Op::Move { 0 } else { blocks as usize - 1 };
+                let good = self.r_good_blocks(ends, part, from, &record.sums);
+                self.p.step.clear();
+                let good = good?;
+                if good > from {
+                    record.sums.truncate(good);
+                    let at = good as u64 * BLOCK;
+                    return Ok((ends.dst.writer(part, Some(at))?, record.sums));
+                }
+            }
+        }
+        let _ = ends.dst.remove(part, false);
+        Ok((ends.dst.writer(part, None)?, Vec::new()))
+    }
+
+    /// Reads the blocks of a file on a server again, those before `from` taken as good; how
+    /// many are, from its start. An error only when the job is cancelled.
+    fn r_good_blocks(&mut self, ends: &Ends, part: &Path, from: usize, want: &[String]) -> io::Result<usize> {
+        self.buf.resize(CHUNK, 0);
+        let Ok(mut file) = ends.dst.reader(part) else { return Ok(from) };
+        if file.seek(io::SeekFrom::Start(from as u64 * BLOCK)).is_err() {
+            return Ok(from);
+        }
+        self.free(from as u64 * BLOCK);
+        let mut good = from;
+        let mut sums = Sums::default();
+        while good < want.len() {
+            let Ok(n @ 1..) = file.read(&mut self.buf) else { break };
+            sums.add(&self.buf[..n]);
+            // a read can end inside the next block
+            while let Some(sum) = sums.list.get(good - from) {
+                if want.get(good) != Some(sum) {
+                    return Ok(self.r_checked(from, good));
+                }
+                self.free(BLOCK);
+                good += 1;
+            }
+            self.emit_progress(false);
+            self.stop()?;
+        }
+        Ok(self.r_checked(from, good))
+    }
+
+    /// The blocks believed without reading count only when one after them is good.
+    fn r_checked(&mut self, from: usize, good: usize) -> usize {
+        if good == from {
+            let n = from as u64 * BLOCK;
+            self.p.bytes_done -= n;
+            self.p.bytes_free -= n;
+            self.p.current_done -= n;
+        }
+        good
     }
 
     /// Puts the finished `part` in the place of `target`: in one step on the
@@ -902,58 +1032,66 @@ impl Engine {
         Ok(())
     }
 
-    /// Streams the bytes; with verification on, returns their hash.
-    fn r_fill(&mut self, input: &mut Box<dyn Read>, output: &mut Box<dyn remote::Writer>) -> io::Result<Option<u128>> {
-        if self.buf.len() != CHUNK {
-            self.buf = vec![0; CHUNK];
+    /// Streams the bytes, from the end of the blocks there already; with verification on,
+    /// returns the sums of them all.
+    fn r_fill(&mut self, input: &mut dyn Source, output: &mut dyn remote::Writer, part: &Path, origin: Option<Origin>, sums: Vec<String>) -> io::Result<Vec<String>> {
+        self.buf.resize(CHUNK, 0);
+        let large = origin.is_some();
+        if !sums.is_empty() {
+            input.seek(io::SeekFrom::Start(sums.len() as u64 * BLOCK))?;
         }
-        let mut hash = self.spec.verify.then(xxhash_rust::xxh3::Xxh3::new);
+        if let Some(origin) = origin {
+            let remote = remote::is_remote(part);
+            let dir = part.parent().filter(|_| !remote);
+            if remote || dir.and_then(|d| File::open(d).ok()).is_some_and(|d| partial::rereads(&d)) {
+                self.resumable(part, origin, dir.and_then(partial::disk_of), &sums);
+            }
+        }
+        let mut sums = Sums::after(sums);
         loop {
             let n = input.read(&mut self.buf)?;
             if n == 0 {
-                return Ok(hash.map(|h| h.digest128()));
-            }
-            if let Some(h) = hash.as_mut() {
-                h.update(&self.buf[..n]);
+                return Ok(sums.finish());
             }
             output.write_all(&self.buf[..n])?;
-            self.advance(n as u64);
-            if self.checkpoint().is_err() {
-                return Err(io::Error::from(io::ErrorKind::Interrupted));
+            if large || self.spec.verify {
+                let before = sums.list.len();
+                sums.add(&self.buf[..n]);
+                if large && sums.list.len() > before {
+                    // what is on its way to a server is not there yet
+                    output.flush()?;
+                    let local = if remote::is_remote(part) { None } else { File::open(part).ok() };
+                    self.blocks_written(&sums, local.as_ref())?;
+                }
             }
+            self.advance(n as u64);
+            self.stop()?;
         }
     }
 
-    /// Reads the copy back from where it landed and compares.
-    fn r_verify(&mut self, ends: &Ends, part: &Path, size: u64, want: u128) -> io::Result<()> {
-        let phase = std::mem::replace(&mut self.p.phase, "verify".into());
-        self.p.current_done = 0;
-        self.p.current_size = size;
-        let mut back = ends.dst.reader(part)?;
-        let mut check = xxhash_rust::xxh3::Xxh3::new();
-        loop {
-            let n = back.read(&mut self.buf)?;
-            if n == 0 {
-                break;
+    /// The unfinished copies on a server go (`Engine::forget`).
+    pub(super) fn r_forget(&mut self) {
+        for r in self.spec.resume.clone() {
+            let ours = r.part.file_name().and_then(OsStr::to_str).is_some_and(|n| n.starts_with('.') && n.ends_with(super::PART_TAG));
+            if !ours || !remote::is_remote(&r.part) {
+                continue;
             }
-            check.update(&self.buf[..n]);
-            self.p.verify_bytes += n as u64;
-            self.p.current_done += n as u64;
-            if self.checkpoint().is_err() {
-                return Err(io::Error::from(io::ErrorKind::Interrupted));
+            let Ok(end) = End::open(&r.part, &self.spec.remotes) else { continue };
+            let gone = match end.stat(&r.part) {
+                Ok(m) => m.file && end.remove(&r.part, false).is_ok(),
+                Err(e) => e.kind() == io::ErrorKind::NotFound,
+            };
+            if gone {
+                super::emit(&super::Event::Whole { part: r.part });
             }
         }
-        self.p.phase = phase;
-        if check.digest128() != want {
-            return Err(io::Error::other(t!("verifica fallita: la copia è diversa dall'originale", "verification failed: the copy differs from the original")));
-        }
-        Ok(())
     }
 
     fn r_delete(&mut self) -> Step<()> {
         let sources = self.spec.sources.clone();
         let Some(first) = sources.first() else { return Ok(()) };
         let Some(end) = self.connect(first) else { return Ok(()) };
+        let expect: HashMap<PathBuf, Seen> = sources.iter().cloned().zip(&self.spec.expect).filter_map(|(s, e)| Some((s, e.src?))).collect();
         let mut last = None;
         self.p.phase = "delete".into();
         self.p.method = "delete".into();
@@ -971,6 +1109,12 @@ impl Engine {
             }
             let top = meta.is_none();
             let meta = match meta.map_or_else(|| end.stat(&path), Ok) {
+                // as it was when that was decided, or it stays
+                Ok(meta) if top && !meta.dir && expect.get(&path).is_some_and(|s| *s != Seen { size: meta.size, mtime: meta.mtime }) => {
+                    self.error_msg(&path, t!("è cambiato nel frattempo: resta dov'è", "it changed meanwhile: it stays where it is"));
+                    self.delete_failed(&path, &mut last);
+                    continue;
+                }
                 Ok(meta) => meta,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 Err(e) if end.gone(&path, &e) => return Err(self.lost(&e)),
@@ -1188,7 +1332,9 @@ mod tests {
         fn space(&self, _: &[String]) -> Option<(u64, u64)> {
             None
         }
-        fn set_mtime(&self, _: &[String], _: i64) {}
+        fn set_mtime(&self, _: &[String], _: i64) -> io::Result<()> {
+            Ok(())
+        }
         fn mode(&self, path: &[String]) -> io::Result<(u32, char)> {
             let e = self.stat(path)?;
             let kind = if e.name.starts_with("link") { 'l' } else { e.kind };

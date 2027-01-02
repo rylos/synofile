@@ -105,7 +105,6 @@
  "i duplicati si cercano in una cartella": "Duplikate werden in einem Ordner gesucht",
  "i duplicati non si cercano dentro un archivio": "innerhalb eines Archivs werden keine Duplikate gesucht",
  "dentro un archivio non si sincronizza": "innerhalb eines Archivs wird nicht synchronisiert",
- "la sincronizzazione è tra cartelle del NAS": "synchronisiert wird zwischen Ordnern des NAS",
  "si confrontano due cartelle": "verglichen werden zwei Ordner",
  "sincronizzazione non valida": "ungültige Synchronisierung",
  "una cartella non si sincronizza con una che contiene o che sta dentro di lei": "ein Ordner wird nicht mit einem Ordner darin oder darüber synchronisiert",
@@ -135,5 +134,12 @@
  "l'archivio contiene nomi che questo disco non accetta: copialo prima in una cartella del NAS": "das Archiv enthält Namen, die dieses Laufwerk nicht annimmt: erst in einen Ordner des NAS kopieren",
  "i permessi si cambiano solo sui server SFTP": "Berechtigungen lassen sich nur auf SFTP-Servern ändern",
  "il disco non ha scritto tutto: {}": "das Laufwerk hat nicht alles geschrieben: {}",
- "è cambiato nel frattempo: resta dov'è": "inzwischen geändert: bleibt, wo es ist"
+ "è cambiato nel frattempo: resta dov'è": "inzwischen geändert: bleibt, wo es ist",
+ "cambiato durante il confronto": "während des Vergleichs geändert",
+ "collegamento o file speciale: non confrontato": "Verknüpfung oder Spezialdatei: nicht verglichen",
+ "confronto non trovato: ripetilo": "Vergleich nicht gefunden: bitte wiederholen",
+ "la data non è stata accettata": "das Datum wurde nicht angenommen",
+ "la data non è stata accettata per {} file: al prossimo confronto risulteranno diversi": "das Datum wurde für {} Dateien nicht angenommen: beim nächsten Vergleich gelten sie als verschieden",
+ "si sincronizza con un server una cartella del NAS, non due server tra loro": "ein NAS-Ordner wird mit einem Server synchronisiert, nicht zwei Server miteinander",
+ "l'originale è cambiato durante la copia": "das Original hat sich während des Kopierens geändert"
 }

@@ -1,3 +1,12 @@
+v0.9.33
+- NEW — Large copies resume: a copy or a move of a file from 64 MB up that was cut short (a disk taken out, a server gone, a restart of the NAS) goes on from where it was, with "Resume" in the transfer window. The part already copied is checked first: all of it on a disk, its last 64 MB for a copy to a server (for certainty, use the copy with verification; a move checks it all, as its original goes). "Remove the partial copy" frees its space; left alone, it goes after a week.
+- NEW — Synchronize with an SMB or SFTP server: one of the two panes can show a folder of a server (⋯ menu › Synchronize). What a mirror removes there is deleted for good, and it says so first.
+- NEW — Compare by contents, in the synchronization window: reads the files of the same size even when their dates are the same. With a server it says first how much would cross the network. Files that differ only in their date can have just that put right.
+- NEW — Eject at the end of a copy to a USB disk or a memory card: in the notice, in the list of transfers and in the transfer window. It is refused while another transfer still uses the disk.
+- A disk taken out during a transfer is called that, whatever error it gave, and Retry or Resume with the disk still away, or with another in its place, writes nothing.
+- Synchronization: files with the same date but another size or other contents can be ticked in every mode, to copy them from left to right; they never start ticked.
+- A paused transfer no longer holds back the others that wait for the same disk; when resumed it goes on at once.
+
 v0.9.32
 - NEW — Copies to a USB disk or a memory card end only when the disk really has them: while the last of it is written the window says "Writing to the device…", and then the disk can be taken out. A file the disk did not take is reported, and in a move its original stays.
 - NEW — Redo (Ctrl+Y or Ctrl+Shift+Z, and the ⋯ menu): does again what Undo took back, for renames, new folders, moves and copies.

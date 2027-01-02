@@ -105,7 +105,6 @@
  "i duplicati si cercano in una cartella": "duplikatów szuka się w folderze",
  "i duplicati non si cercano dentro un archivio": "duplikatów nie szuka się wewnątrz archiwum",
  "dentro un archivio non si sincronizza": "wewnątrz archiwum nie można synchronizować",
- "la sincronizzazione è tra cartelle del NAS": "synchronizacja działa między folderami NAS",
  "si confrontano due cartelle": "porównuje się dwa foldery",
  "sincronizzazione non valida": "nieprawidłowa synchronizacja",
  "una cartella non si sincronizza con una che contiene o che sta dentro di lei": "folderu nie synchronizuje się z folderem w nim ani z folderem nadrzędnym",
@@ -135,5 +134,12 @@
  "l'archivio contiene nomi che questo disco non accetta: copialo prima in una cartella del NAS": "archiwum zawiera nazwy, których ten dysk nie przyjmuje: najpierw skopiuj je do folderu na serwerze NAS",
  "i permessi si cambiano solo sui server SFTP": "uprawnienia można zmieniać tylko na serwerach SFTP",
  "il disco non ha scritto tutto: {}": "dysk nie zapisał wszystkiego: {}",
- "è cambiato nel frattempo: resta dov'è": "zmieniono w międzyczasie: zostaje na miejscu"
+ "è cambiato nel frattempo: resta dov'è": "zmieniono w międzyczasie: zostaje na miejscu",
+ "cambiato durante il confronto": "zmieniony podczas porównywania",
+ "collegamento o file speciale: non confrontato": "dowiązanie lub plik specjalny: nie porównano",
+ "confronto non trovato: ripetilo": "nie znaleziono porównania: uruchom je ponownie",
+ "la data non è stata accettata": "data nie została przyjęta",
+ "la data non è stata accettata per {} file: al prossimo confronto risulteranno diversi": "data nie została przyjęta dla plików: {}; przy następnym porównaniu będą różne",
+ "si sincronizza con un server una cartella del NAS, non due server tra loro": "synchronizuje się folder NAS z serwerem, a nie dwa serwery ze sobą",
+ "l'originale è cambiato durante la copia": "oryginał zmienił się podczas kopiowania"
 }

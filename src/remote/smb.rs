@@ -288,8 +288,8 @@ impl Fs for Smb {
         Some((i.caller_available_allocation_units.saturating_mul(unit), i.total_allocation_units.saturating_mul(unit)))
     }
 
-    fn set_mtime(&self, path: &[String], mtime: i64) {
-        let Ok(r) = self.open(path, &FileCreateArgs::make_open_existing(FileAccessMask::new().with_file_write_attributes(true))) else { return };
+    fn set_mtime(&self, path: &[String], mtime: i64) -> io::Result<()> {
+        let r = self.open(path, &FileCreateArgs::make_open_existing(FileAccessMask::new().with_file_write_attributes(true)))?;
         // zero leaves a time as it is
         let info = FileBasicInformation {
             creation_time: FileTime::ZERO,
@@ -298,12 +298,13 @@ impl Fs for Smb {
             change_time: FileTime::ZERO,
             file_attributes: FileAttributes::new(),
         };
-        let _ = match &r {
+        let done = match &r {
             Resource::File(f) => f.set_info(info),
             Resource::Directory(d) => d.set_info(info),
             Resource::Pipe(_) => Ok(()),
         };
         close(r);
+        done.map_err(map)
     }
 
     fn is_top(&self, path: &[String]) -> bool {

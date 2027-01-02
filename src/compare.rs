@@ -17,7 +17,7 @@ use crate::cgi::{self, ApiError};
 
 const MAX: usize = 20000;
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, PartialEq, Clone)]
 pub struct Diff {
     /// relative to the left root
     pub path: String,
@@ -26,7 +26,9 @@ pub struct Diff {
     pub path_b: Option<String>,
     /// a: only on the left, b: only on the right, newer_a / newer_b: on both,
     /// one newer; size: on both, same date, another size; kind: a file on
-    /// one side, a folder on the other; unreadable: a side could not be read
+    /// one side, a folder on the other; with the contents read, content: same
+    /// date and size, other contents, and date: same contents, another date;
+    /// changed: a file that changed while it was read; unreadable: a side could not be read
     /// there, so nothing about it can be decided (never a deletion)
     pub what: &'static str,
     pub dir: bool,
@@ -42,51 +44,66 @@ pub struct Side {
     pub mtime: i64,
 }
 
-struct Node {
-    /// its own name: the key is the one both sides are compared by
-    name: String,
-    dir: bool,
-    side: Side,
-    /// its details could not be read
-    unreadable: bool,
+/// An item of a folder, as its side tells it.
+pub struct Found {
+    /// its own name: the one both sides are compared by may be another
+    pub name: String,
+    pub dir: bool,
+    pub side: Side,
+    /// its details could not be read, or it is not to be gone into
+    pub unreadable: bool,
 }
 
-/// The items of a folder; None when the folder cannot be read. Names that
-/// are not UTF-8 are left out (counted in `skipped`): a path rebuilt from
-/// a lossy name would point at nothing, or at something else. `fit`: known by
-/// the names the other side takes.
-fn children(dir: &Path, fit: bool, skipped: &mut u64) -> Option<BTreeMap<String, Node>> {
-    let mut out = BTreeMap::new();
-    let rd = fs::read_dir(dir).ok()?;
-    for item in rd {
-        let Ok(item) = item else { return None };
-        let Ok(name) = item.file_name().into_string() else {
-            *skipped += 1;
-            continue;
-        };
-        if crate::fsops::is_system_name(&name) || name == crate::shares::RECYCLE || name == "#snapshot" {
-            continue;
+/// One side: a folder of the NAS, or one of a server.
+pub trait Tree {
+    /// The items of a folder; None when that folder cannot be read. An error ends the
+    /// comparison: what follows would look missing. Names that are not UTF-8 are left out
+    /// and counted in `skipped`: a path rebuilt from a lossy name would point at nothing, or
+    /// at something else.
+    fn children(&self, rel: &Path, skipped: &mut u64) -> io::Result<Option<Vec<Found>>>;
+}
+
+pub struct Local(pub PathBuf);
+
+impl Tree for Local {
+    fn children(&self, rel: &Path, skipped: &mut u64) -> io::Result<Option<Vec<Found>>> {
+        let Ok(rd) = fs::read_dir(self.0.join(rel)) else { return Ok(None) };
+        let mut out = Vec::new();
+        for item in rd {
+            let Ok(item) = item else { return Ok(None) };
+            let Ok(name) = item.file_name().into_string() else {
+                *skipped += 1;
+                continue;
+            };
+            // a symbolic link is compared as itself, never followed
+            out.push(match fs::symlink_metadata(item.path()) {
+                Ok(meta) => Found { name, dir: meta.is_dir(), side: Side { size: if meta.is_dir() { 0 } else { meta.len() }, mtime: meta.mtime() }, unreadable: false },
+                Err(_) => Found { name, dir: false, side: Side { size: 0, mtime: 0 }, unreadable: true },
+            });
         }
-        // a symbolic link is compared as itself, never followed
-        let node = match fs::symlink_metadata(item.path()) {
-            Ok(meta) => Node { name: name.clone(), dir: meta.is_dir(), side: Side { size: if meta.is_dir() { 0 } else { meta.len() }, mtime: meta.mtime() }, unreadable: false },
-            Err(_) => Node { name: name.clone(), dir: false, side: Side { size: 0, mtime: 0 }, unreadable: true },
-        };
-        out.insert(name, node);
+        Ok(Some(out))
     }
+}
+
+/// The items of a folder by the name they are compared by: with `fit`, the one the other
+/// side takes.
+fn children(tree: &dyn Tree, dir: &Path, fit: bool, skipped: &mut u64) -> io::Result<Option<BTreeMap<String, Found>>> {
+    let Some(items) = tree.children(dir, skipped)? else { return Ok(None) };
+    let ours = |name: &str| !(crate::fsops::is_system_name(name) || name == crate::shares::RECYCLE || name == "#snapshot");
+    let mut out: BTreeMap<String, Found> = items.into_iter().filter(|i| ours(&i.name)).map(|i| (i.name.clone(), i)).collect();
     if fit {
         for (own, name) in crate::destname::fit_all(out.keys().cloned().collect::<Vec<_>>().iter().map(String::as_str)) {
-            if let Some(node) = out.remove(&own) {
-                out.insert(name, node);
+            if let Some(item) = out.remove(&own) {
+                out.insert(name, item);
             }
         }
     }
-    Some(out)
+    Ok(Some(out))
 }
 
 /// The same date, give or take: two seconds (FAT, SMB), or one hour and two
 /// seconds (FAT and exFAT keep local time, and summer time moves it).
-fn same_time(a: i64, b: i64) -> bool {
+pub fn same_time(a: i64, b: i64) -> bool {
     let d = (a - b).abs();
     d <= 2 || (3598..=3602).contains(&d)
 }
@@ -108,7 +125,7 @@ pub fn send(out: &mut impl Write, a: &Path, b: &Path) -> Result<(), ApiError> {
     };
     let result = compare(a, b, &mut tick);
     let line = match result {
-        Ok((diffs, folders, more, skipped)) => json!({ "diffs": diffs, "folders": folders, "more": more, "skipped": skipped }),
+        Ok(found) => found.json(),
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
         Err(e) => json!({ "error": crate::fsops::describe(&e) }),
     };
@@ -117,30 +134,41 @@ pub fn send(out: &mut impl Write, a: &Path, b: &Path) -> Result<(), ApiError> {
     Ok(())
 }
 
-type Outcome = (Vec<Diff>, u64, bool, u64);
+/// What a comparison found.
+#[derive(Default)]
+pub struct Compared {
+    pub diffs: Vec<Diff>,
+    pub folders: u64,
+    /// there are more differences than are told
+    pub more: bool,
+    pub skipped: u64,
+    /// the pairs of files of one size, whose contents may differ: how many, and how long
+    pub same: (u64, u64),
+    /// those pairs, when asked for: `what` is what the dates say, empty for the same date
+    pub pairs: Vec<Diff>,
+}
 
-pub fn compare(a: &Path, b: &Path, tick: &mut impl FnMut(u64) -> io::Result<()>) -> io::Result<Outcome> {
+pub fn compare(a: &Path, b: &Path, tick: &mut impl FnMut(u64) -> io::Result<()>) -> io::Result<Compared> {
     let adapts = |from: &Path, to: &Path| crate::destname::refuses(to, &[]) && !crate::destname::same_place(from, to);
-    compare_fitted(a, b, (adapts(a, b), adapts(b, a)), tick)
+    compare_trees(&Local(a.to_path_buf()), &Local(b.to_path_buf()), (adapts(a, b), adapts(b, a)), false, tick)
 }
 
 /// `fit`: whether the names of the left and of the right are compared as the other side takes
 /// them. Without it a mirror would remove the copy it has just made under another name.
-fn compare_fitted(a: &Path, b: &Path, fit: (bool, bool), tick: &mut impl FnMut(u64) -> io::Result<()>) -> io::Result<Outcome> {
-    let mut diffs = Vec::new();
-    let mut folders = 0u64;
-    let mut skipped = 0u64;
+/// `contents`: pairs of one size are not judged here but left in `pairs`.
+pub fn compare_trees(a: &dyn Tree, b: &dyn Tree, fit: (bool, bool), contents: bool, tick: &mut impl FnMut(u64) -> io::Result<()>) -> io::Result<Compared> {
+    let mut out = Compared::default();
     let mut stack = vec![(PathBuf::new(), PathBuf::new())];
     while let Some((rel, rel_b)) = stack.pop() {
-        folders += 1;
-        tick(folders)?;
-        let (Some(left), Some(right)) = (children(&a.join(&rel), fit.0, &mut skipped), children(&b.join(&rel_b), fit.1, &mut skipped)) else {
+        out.folders += 1;
+        tick(out.folders)?;
+        let (Some(left), Some(right)) = (children(a, &rel, fit.0, &mut out.skipped)?, children(b, &rel_b, fit.1, &mut out.skipped)?) else {
             // one side cannot be read here: what it lacks is unknown, not missing
-            if diffs.len() >= MAX {
-                return Ok((diffs, folders, true, skipped));
+            if out.full() {
+                return Ok(out);
             }
             let (path, path_b) = both(&rel, &rel_b);
-            diffs.push(Diff { path, path_b, what: "unreadable", dir: true, a: None, b: None });
+            out.diffs.push(Diff { path, path_b, what: "unreadable", dir: true, a: None, b: None });
             continue;
         };
         let names: std::collections::BTreeSet<&String> = left.keys().chain(right.keys()).collect();
@@ -167,20 +195,47 @@ fn compare_fitted(a: &Path, b: &Path, fit: (bool, bool), tick: &mut impl FnMut(u
                     } else {
                         Some("newer_b")
                     };
-                    what.map(|what| Diff { path, path_b, what, dir: false, a: Some(l.side), b: Some(r.side) })
+                    let same_size = l.side.size == r.side.size;
+                    if same_size {
+                        out.same.0 += 1;
+                        out.same.1 += l.side.size;
+                    }
+                    let diff = |what| Diff { path, path_b, what, dir: false, a: Some(l.side), b: Some(r.side) };
+                    if contents && same_size {
+                        out.pairs.push(diff(what.unwrap_or_default()));
+                        None
+                    } else {
+                        what.map(diff)
+                    }
                 }
                 (None, None) => None,
             };
             if let Some(d) = diff {
-                if diffs.len() >= MAX {
-                    return Ok((diffs, folders, true, skipped));
+                if out.full() {
+                    return Ok(out);
                 }
-                diffs.push(d);
+                out.diffs.push(d);
             }
         }
     }
-    diffs.sort_by(|x, y| x.path.cmp(&y.path));
-    Ok((diffs, folders, false, skipped))
+    out.sort();
+    Ok(out)
+}
+
+impl Compared {
+    /// No room for another difference: noted as more than are told.
+    pub fn full(&mut self) -> bool {
+        self.more |= self.diffs.len() >= MAX;
+        self.more
+    }
+
+    pub fn sort(&mut self) {
+        self.diffs.sort_by(|x, y| x.path.cmp(&y.path));
+    }
+
+    pub fn json(&self) -> serde_json::Value {
+        json!({ "diffs": self.diffs, "folders": self.folders, "more": self.more, "skipped": self.skipped, "same_files": self.same.0, "same_bytes": self.same.1 })
+    }
 }
 
 /// The paths of an item on the two sides, the second only when it is another.
@@ -207,7 +262,7 @@ mod tests {
         }
         fs::write(b.join("s_ 1/only"), "1").unwrap();
         fs::write(a.join("s: 1/new?"), "1").unwrap();
-        let fitted = |a: &Path, b: &Path, fit| compare_fitted(a, b, fit, &mut |_| Ok(())).unwrap().0;
+        let fitted = |a: &Path, b: &Path, fit| compare_trees(&Local(a.into()), &Local(b.into()), fit, false, &mut |_| Ok(())).unwrap().diffs;
         let got = fitted(&a, &b, (true, false));
         let seen: Vec<_> = got.iter().map(|d| (d.path.as_str(), d.path_b.as_deref().unwrap(), d.what)).collect();
         assert_eq!(seen, [("s: 1/new?", "s_ 1/new_", "a"), ("s: 1/only", "s_ 1/only", "b")]);
@@ -241,8 +296,9 @@ mod tests {
         set(&b.join("same.txt"), 1_000_001);
         set(&a.join("both/new.txt"), 2_000_000);
         set(&b.join("both/new.txt"), 1_000_000);
-        let (diffs, _, more, _) = compare(&a, &b, &mut |_| Ok(())).unwrap();
-        assert!(!more);
+        let found = compare(&a, &b, &mut |_| Ok(())).unwrap();
+        assert_eq!((found.more, found.same), (false, (2, 4)));
+        let diffs = found.diffs;
         let got: Vec<(&str, &str)> = diffs.iter().map(|d| (d.path.as_str(), d.what)).collect();
         assert_eq!(got, vec![("both/new.txt", "newer_a"), ("kind", "kind"), ("onlya", "a"), ("onlyb.txt", "b")]);
         // a folder of the right that cannot be read: unknown, never "only on the left"
@@ -250,7 +306,7 @@ mod tests {
         fs::write(a.join("both/x.txt"), "x").unwrap();
         fs::set_permissions(b.join("both"), fs::Permissions::from_mode(0o000)).unwrap();
         let readable = fs::read_dir(b.join("both")).is_ok(); // root reads anyway
-        let (diffs, _, _, _) = compare(&a, &b, &mut |_| Ok(())).unwrap();
+        let diffs = compare(&a, &b, &mut |_| Ok(())).unwrap().diffs;
         fs::set_permissions(b.join("both"), fs::Permissions::from_mode(0o755)).unwrap();
         if !readable {
             assert!(diffs.iter().any(|d| d.path == "both" && d.what == "unreadable"));

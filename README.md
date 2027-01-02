@@ -25,8 +25,11 @@ Ten languages, following DSM.
   renamed into place when complete; inside one btrfs volume a copy is an
   instant **reflink**; an optional xxHash3 check reads every file back. A
   destination you cannot write to fails at once with the reason; cancelling
-  leaves nothing behind. If the package restarts mid-transfer, the partial
-  files are cleaned up and the job comes back as interrupted, with **Retry**.
+  leaves nothing behind. If the package restarts mid-transfer, the job comes
+  back as interrupted, with **Retry**; files from 64 MB up **resume** from where
+  they were, after the part already copied has been checked against the disk
+  (for a copy to a server only its last 64 MB: for certainty use the copy
+  with verification; a move checks it all before the original goes). An unfinished file waits for a week, or until you remove it.
 - **Archives open like folders.** zip, 7z, rar, tar and tar.gz/bz2/xz/zst, iso:
   walk in, preview or download a file, copy items out (only those are
   extracted). Space shows the contents at a glance. Compress to `.zip`;
@@ -55,8 +58,10 @@ Ten languages, following DSM.
   and copies;
   a folder tree in the sidebar; checksums (SHA-256, SHA-1, MD5, XXH128) in
   the info panel; a duplicate finder by contents; and synchronization of
-  the two panes' folders (update, mirror or both ways), with every change
-  shown first and what is replaced or removed kept in the Recycle Bin.
+  the two panes' folders (update, mirror or both ways), by date and size or by
+  contents, also with a folder of an SMB or SFTP server, with every change
+  shown first and what is replaced or removed on the NAS kept in the Recycle
+  Bin (a server has none).
 - **Quick look** (Space): images with zoom and pan, **HEIC/HEIF photos**
   (decoded in the browser, the NAS does no work), video, audio, PDF, text.
 - **A text editor in micro's manner** (F4, or Edit in the right-click menu):
@@ -77,7 +82,8 @@ Ten languages, following DSM.
   a shared folder's description and permissions (users and groups, and DSM's
   advanced settings) can be changed from its right-click menu.
 - **USB drives.** An eject button beside a USB, SD or eSATA shared folder and
-  the favourites inside it, the same as DSM's External Devices.
+  the favourites inside it, the same as DSM's External Devices, and one at the
+  end of a copy to such a drive.
 - **In a window or a tab of its own.** A button opens SynoFile in a browser
   window of its own. In DSM's Login Portal (Control Panel > Login Portal >
   Applications) SynoFile can get an alias (`https://nas/synofile/`), its own

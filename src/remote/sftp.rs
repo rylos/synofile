@@ -308,11 +308,11 @@ impl Fs for Sftp {
         self.rt.block_on(self.sftp.symlink_metadata(Self::path(path))).is_ok_and(|a| a.is_symlink())
     }
 
-    fn set_mtime(&self, path: &[String], mtime: i64) {
+    fn set_mtime(&self, path: &[String], mtime: i64) -> io::Result<()> {
         let mut attrs = FileAttributes::empty();
         attrs.mtime = Some(mtime.max(0) as u32);
         attrs.atime = Some(mtime.max(0) as u32);
-        let _ = self.rt.block_on(self.sftp.set_metadata(Self::path(path), attrs));
+        self.rt.block_on(self.sftp.set_metadata(Self::path(path), attrs)).map_err(map)
     }
 
     fn mode(&self, path: &[String]) -> io::Result<(u32, char)> {

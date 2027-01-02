@@ -539,8 +539,11 @@ export const sidebarMethods = {
     return share ? `<span class="si-eject" role="button" data-share="${esc(share.name)}" title="${t("Espelli")}">${svg("eject")}</span>` : "";
   },
 
-  /** Ejects the drive of a shared folder the way DSM's External Devices does. */
-  async eject(shareName) {
+  /**
+   * Ejects the drive of a shared folder the way DSM's External Devices does. `asked`: by the
+   * button of a copy just ended, which is an answer already when nothing else goes with it.
+   */
+  async eject(shareName, asked = false) {
     let found = null;
     try {
       for (const [apiName, types] of [["SYNO.Core.ExternalDevice.Storage.USB", /^(usbDisk|sdCard)$/], ["SYNO.Core.ExternalDevice.Storage.eSATA", /^eSataDisk$/]]) {
@@ -554,11 +557,16 @@ export const sidebarMethods = {
     const { apiName, dev } = found;
     const names = (dev.partitions || []).map((p) => p.share_name).filter(Boolean);
     const inUse = (p) => names.some((n) => p === "/" + n || p?.startsWith("/" + n + "/"));
-    if (transfers.all().some((j) => !transfers.finished(j) && [...(j.info.sources || []), j.info.dest].some(inUse))) {
-      return toast(t("Ci sono trasferimenti in corso su «{s}»: aspetta che finiscano o annullali", { s: shareName }), { kind: "error" });
+    // the whole drive goes, with every folder on it: a paused transfer holds it too
+    const holds = transfers.using(names);
+    if (holds) return toast(t("Il disco di «{s}» serve ancora a un trasferimento ({j}): aspetta che finisca o annullalo", { s: shareName, j: holds }), { kind: "error", timeout: 7000 });
+    try {
+      if ((await api.jobsBusy(names)).busy) return toast(t("Il disco di «{s}» serve a un altro lavoro: riprova quando è finito", { s: shareName }), { kind: "error", timeout: 7000 });
+    } catch (e) {
+      return errorToast(e);
     }
     const title = dev.dev_title || dev.product || shareName;
-    const ok = await confirmBox({
+    const ok = (asked && names.length < 2) || await confirmBox({
       title: t("Espellere «{d}»?", { d: title }),
       message: t("Le cartelle condivise del dispositivo non saranno disponibili finché non lo ricolleghi."),
       items: names.map((n) => `<i class="gi">${shareGlyph(n)}</i>${esc(n)}`),
@@ -569,6 +577,7 @@ export const sidebarMethods = {
     try {
       await dsm(apiName, "eject", { dev_id: dev.dev_id });
     } catch (e) {
+      if (e.code === 105) return toast(t("DSM non ti permette di espellere i dischi: chiedilo a un amministratore"), { kind: "error", timeout: 7000 });
       return toast(t("DSM non riesce a espellere «{d}» ({e}): forse è ancora in uso", { d: title, e: e.message }), { kind: "error", timeout: 9000 });
     }
     toast(t("«{d}» espulso: si può scollegare", { d: title }), { kind: "ok" });

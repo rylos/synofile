@@ -127,8 +127,10 @@ export const menuMethods = {
   syncProblem() {
     const other = this.other();
     if (!other) return t("Apri il doppio pannello (F3) con le due cartelle da sincronizzare");
-    const ok = (p) => p.path !== "/" && !p.archive && !isRemote(p.path);
-    if (!ok(this.pane) || !ok(other)) return t("Si sincronizzano due cartelle del NAS: apri una cartella in ogni pannello (non la radice, un archivio o un server remoto)");
+    // of a server, a folder too: not the list of its shares
+    const ok = (p) => p.path !== "/" && !p.archive && !(isRemote(p.path) && p.path.split("/").length < 3);
+    if (!ok(this.pane) || !ok(other)) return t("Apri in ogni pannello una cartella da sincronizzare (non la radice né un archivio)");
+    if (isRemote(this.pane.path) && isRemote(other.path)) return t("Si sincronizza con un server una cartella del NAS, non due server tra loro");
     const [a, b] = [this.pane.path, other.path];
     if (a === b) return t("I due pannelli mostrano la stessa cartella");
     if (a.startsWith(b + "/") || b.startsWith(a + "/")) return t("Una cartella sta dentro l'altra: scegline due separate");

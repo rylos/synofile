@@ -20,11 +20,14 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use super::protocol::{Command, ConflictInfo, Event, FileState, Landed, Op, Pair, Policy, Progress, RecycleRoot, RowChange, Seen, Side, Spec, Status};
+use super::partial::{self, BLOCK, Origin, Record, Sums};
 use super::writeback::{self, Behind, Followed, wait_written};
 use crate::fsops::{describe, rename_noreplace};
 
 #[path = "remote_jobs.rs"]
 mod remote_jobs;
+#[path = "tree_jobs.rs"]
+mod tree_jobs;
 
 const EMIT_EVERY: Duration = Duration::from_millis(150);
 const CHUNK: usize = 4 * 1024 * 1024;
@@ -42,6 +45,9 @@ const ROOM_EVERY: Duration = Duration::from_secs(5);
 struct Control {
     paused: bool,
     cancel: bool,
+    /// stopped because the daemon went away (a restart of the package), not by the user:
+    /// the unfinished copies stay
+    alone: bool,
     limit: u64,
     answer: Option<(u64, Policy, bool)>,
     limit_changed: bool,
@@ -99,6 +105,7 @@ pub fn run() -> std::process::ExitCode {
         }
         // the daemon went away: nobody can answer or watch, stop cleanly
         let mut s = reader.state.lock().unwrap();
+        s.alone = !s.cancel;
         s.cancel = true;
         reader.wake.notify_all();
     });
@@ -107,6 +114,9 @@ pub fn run() -> std::process::ExitCode {
     let (status, msg) = match engine.run() {
         Ok(()) => (Status::Ok, engine.summary()),
         Err(Cancelled) => {
+            if engine.fatal.is_none() && !engine.alone() {
+                engine.drop_kept();
+            }
             // deepest first; remove_dir leaves any folder that holds something
             for dir in engine.made_dirs.iter().rev() {
                 let _ = fs::remove_dir(dir);
@@ -320,6 +330,10 @@ struct Engine {
     /// the destination is on a disk that gets pulled out, and what was
     /// finished there and may not be written yet (not of a move)
     removable: bool,
+    /// that disk in /sys: gone once it is pulled out
+    node: Option<PathBuf>,
+    /// the unfinished copy in hand can be found there after that (`blocks_written`)
+    rooted: bool,
     ahead: writeback::Ahead,
     /// whether the item in hand gets names the destination takes, and those
     /// of the folders items were picked in
@@ -331,6 +345,14 @@ struct Engine {
     leave_after: Duration,
     /// errors and second tries `let_go` found: not the item's in hand
     late: (u64, u64),
+    /// files of a synchronization whose date the other side did not take
+    undated: u64,
+    /// the large copy in hand, and how many of its blocks the daemon knows
+    live: Option<(PathBuf, usize)>,
+    /// those that failed and can be taken up again
+    kept: Vec<PathBuf>,
+    /// the copy in hand is known to differ from its original
+    wrong: bool,
     /// of the bytes to do, the holes of the files: a copy keeps them
     holes: u64,
     room_seen: Instant,
@@ -360,6 +382,8 @@ impl Engine {
             unwritten_bytes: 0,
             lost: HashMap::new(),
             removable: false,
+            node: None,
+            rooted: false,
             ahead: writeback::Ahead::default(),
             adapt: false,
             siblings: HashMap::new(),
@@ -367,6 +391,10 @@ impl Engine {
             leaving_since: Instant::now(),
             leave_after: LEAVE_AFTER,
             late: (0, 0),
+            undated: 0,
+            live: None,
+            kept: Vec::new(),
+            wrong: false,
             holes: 0,
             room_seen: Instant::now(),
         }
@@ -390,7 +418,27 @@ impl Engine {
     }
 
     fn error(&mut self, path: &Path, e: &io::Error) {
-        self.error_msg(path, describe(e));
+        self.error_msg(path, self.why(e));
+    }
+
+    /// `describe`, but a disk pulled out is called that, whatever error it gave.
+    fn why(&self, e: &io::Error) -> String {
+        if let Some(node) = &self.node
+            && let Some(code @ (libc::EIO | libc::ENOENT | libc::EROFS | libc::ENODEV | libc::ENXIO)) = e.raw_os_error()
+        {
+            // the error can come a moment before the disk goes
+            let until = Instant::now() + Duration::from_millis(if code == libc::EIO { 500 } else { 0 });
+            loop {
+                if !node.exists() {
+                    return describe(&io::Error::from_raw_os_error(libc::ENODEV));
+                }
+                if Instant::now() >= until {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        describe(e)
     }
 
     fn error_msg(&mut self, path: &Path, msg: String) {
@@ -694,9 +742,23 @@ impl Engine {
     }
 
     fn run(&mut self) -> Step<()> {
-        let dest = self.spec.dest.clone().filter(|d| self.spec.op != Op::Cleanup && !crate::remote::is_remote(d));
+        let dest = self.spec.dest.clone().filter(|d| !matches!(self.spec.op, Op::Cleanup | Op::Compare | Op::Forget) && !crate::remote::is_remote(d));
+        // what of it exists: a job makes the folders it lacks
+        let there = dest.as_ref().and_then(|d| d.ancestors().find(|a| a.is_dir()));
+        let disk = there.and_then(partial::disk_of);
+        // with the disk away its folder may still be there, empty, on the volume of the system
+        if self.spec.disk.is_some() && disk != self.spec.disk {
+            self.fatal = Some(describe(&io::Error::from_raw_os_error(libc::ENODEV)));
+            return Ok(());
+        }
+        let dev = there.and_then(|d| fs::metadata(d).ok()).map(|m| m.dev());
         let Some(dest) = dest.filter(|d| super::queue::removable(d)) else { return self.work() };
         self.removable = true;
+        // (none for file systems with no disk number of their own, as btrfs)
+        self.node = dev.map(|d| PathBuf::from(format!("/sys/dev/block/{}:{}", libc::major(d), libc::minor(d)))).filter(|n| n.exists());
+        if let Some(id) = disk {
+            emit(&Event::Disk { id });
+        }
         writeback::on_removable();
         // open before anything is written: a newer kernel tells it what failed since
         let held = File::open(&dest).ok();
@@ -719,7 +781,7 @@ impl Engine {
     fn not_written(&mut self, lost: Vec<writeback::Lost>) {
         for l in lost {
             if self.spec.op == Op::Compress {
-                self.fatal = Some(describe(&l.error));
+                self.fatal = Some(self.why(&l.error));
                 continue;
             }
             self.error(&l.src, &l.error);
@@ -762,7 +824,9 @@ impl Engine {
         self.p.step.clear();
         self.not_written(lost);
         if let Err(e) = synced {
-            self.fatal = Some(t!("il disco non ha scritto tutto: {}", "the disk did not write everything: {}", describe(&e)));
+            let why = self.why(&e);
+            let gone = self.node.as_ref().is_some_and(|n| !n.exists());
+            self.fatal = Some(if gone { why } else { t!("il disco non ha scritto tutto: {}", "the disk did not write everything: {}", why) });
         }
         Ok(())
     }
@@ -775,6 +839,8 @@ impl Engine {
             Op::Delete => self.delete(),
             Op::Copy | Op::Move => self.transfer(),
             Op::Sync => self.sync(),
+            Op::Compare => self.compare(),
+            Op::Dates => self.dates(),
             Op::Compress => self.compress(),
             Op::Extract => self.extract(),
             Op::Perms => {
@@ -783,6 +849,12 @@ impl Engine {
             }
             Op::Cleanup => {
                 self.cleanup();
+                Ok(())
+            }
+            Op::Forget => {
+                // some may be on a server, which its (empty) lists do not say
+                self.forget();
+                self.r_forget();
                 Ok(())
             }
         }
@@ -794,13 +866,15 @@ impl Engine {
     /// a day go too. Nothing else is touched.
     fn cleanup(&mut self) {
         let Some(dest) = self.spec.dest.clone() else { return };
+        // unfinished copies to go on with: not leftovers
+        let keep: std::collections::HashSet<PathBuf> = self.spec.keep.iter().cloned().collect();
         let clean = |dir: &Path, deep: bool, stack: &mut Vec<PathBuf>, seen: &mut usize| {
             let Ok(items) = fs::read_dir(dir) else { return };
             for item in items.flatten() {
                 *seen += 1;
                 let name = item.file_name();
                 let Ok(kind) = item.file_type() else { continue };
-                if leftover(&name, &kind, || item.metadata().ok(), std::time::SystemTime::now()) && !(kind.is_file() && in_use(&item.path())) && !extracting(&name) {
+                if leftover(&name, &kind, || item.metadata().ok(), std::time::SystemTime::now()) && !(kind.is_file() && (in_use(&item.path()) || keep.contains(&item.path()))) && !extracting(&name) {
                     let _ = if kind.is_dir() { fs::remove_dir_all(item.path()) } else { fs::remove_file(item.path()) };
                 } else if deep && kind.is_dir() {
                     stack.push(item.path());
@@ -1148,19 +1222,24 @@ impl Engine {
             // a folder is merged into; without a bin the file is replaced as asked
             return Ok(true);
         }
+        Ok(self.old_to_bin(src, target))
+    }
+
+    /// Before a file is replaced: the old one into the recycle bin. False: it stays.
+    fn old_to_bin(&mut self, src: &Path, target: &Path) -> bool {
         match recycle_target(&self.spec.recycle, target) {
             Bin::Recycle(root, rel) => match to_recycle(&root, &rel, target) {
-                Ok(()) => Ok(true),
+                Ok(()) => true,
                 Err(e) => {
                     self.error_msg(target, t!("non va nel Cestino, quindi non viene sostituito: {}", "it cannot go to the recycle bin, so it is not replaced: {}", e));
                     self.try_again(src, target, None);
-                    Ok(false)
+                    false
                 }
             },
-            Bin::Permanent => Ok(true),
+            Bin::Permanent => true,
             Bin::Missing => {
                 self.error_msg(target, t!("il Cestino di DSM non può prenderlo, quindi non viene sostituito", "DSM's recycle bin cannot take it, so it is not replaced"));
-                Ok(false)
+                false
             }
         }
     }
@@ -1209,6 +1288,8 @@ impl Engine {
     /// btrfs mount may become clones that take no room, so it is let go.
     fn room_for(&mut self, sources: &[PathBuf], dest: &Path) -> bool {
         let Some((free, _)) = crate::fsops::space(dest) else { return true };
+        // what an unfinished copy has is there already
+        let free = free.saturating_add(self.already());
         if free >= self.p.bytes_total {
             return true;
         }
@@ -1615,18 +1696,26 @@ impl Engine {
     }
 
     fn file(&mut self, src: &Path, meta: &Metadata, target: &Path, place: Place) -> io::Result<()> {
-        let dir = target.parent().unwrap_or(Path::new("/"));
-        let part = dir.join(part_name(target.file_name().unwrap_or_default()));
+        let part = self.part_for(src, target);
         let input = File::open(src)?;
         // a leftover goes; the temporary file another live job holds (the same name copied
         // into the same folder at once) is that job's, never taken away
         if in_use(&part) {
             return Err(io::Error::from_raw_os_error(libc::EBUSY));
         }
-        let _ = fs::remove_file(&part);
-        let output = OpenOptions::new().write(true).create_new(true).mode(0o666).open(&part)?;
-        hold(&output);
-        let result = self.fill(&input, &output, meta.len(), &part);
+        let origin = (meta.len() >= BLOCK).then(|| Origin::of(src, &input, meta));
+        let (output, sums) = self.open_part(&part, origin.as_ref())?;
+        let begun = !sums.is_empty();
+        let result = self.fill(&input, &output, meta.len(), &part, origin.clone(), sums);
+        if let Err(e) = result {
+            drop(output);
+            return Err(self.unfinished(e, || {
+                let _ = fs::remove_file(&part);
+            }));
+        }
+        // the blocks of before and those of now are to be of one and the same file
+        let changed = begun && !input.metadata().is_ok_and(|m| origin == Some(Origin::of(src, &input, &m)));
+        let result = if changed { Err(io::Error::other(t!("l'originale è cambiato durante la copia", "the original changed while it was copied"))) } else { Ok(()) };
         let result = result.and_then(|()| {
             crate::fsops::copy_user_attrs(&input, &output);
             set_file_times(&output, meta);
@@ -1639,11 +1728,284 @@ impl Engine {
         if result.is_err() {
             let _ = fs::remove_file(&part);
         }
+        self.whole();
         result
     }
 
-    fn fill(&mut self, input: &File, mut output: &File, size: u64, part: &Path) -> io::Result<()> {
-        if self.clone_works != Some(false) && !self.spec.verify {
+    // ---- large copies cut short (`partial`) ----
+
+    /// The temporary file of a copy. Not one that an unfinished copy of another file is
+    /// waiting in: that one keeps its name, this gets the next.
+    fn part_for(&self, src: &Path, target: &Path) -> PathBuf {
+        let name = target.file_name().unwrap_or_default();
+        let mut part = target.with_file_name(part_name(name));
+        let mut n = 2;
+        while self.spec.keep.contains(&part) && !self.spec.resume.iter().any(|r| r.part == part && r.origin.src == src) {
+            part = target.with_file_name(crate::names::part_os(name, &format!("{n}.{PART_TAG}")));
+            n += 1;
+        }
+        part
+    }
+
+    /// Bytes of this job already on their destination.
+    fn already(&self) -> u64 {
+        self.spec.resume.iter().map(|r| r.sums.len() as u64 * BLOCK).sum()
+    }
+
+    /// What can be gone on with for this copy: the original is as it was then.
+    fn record(&self, part: &Path, origin: Option<&Origin>) -> Option<Record> {
+        self.spec.resume.iter().find(|r| r.part == part && Some(&r.origin) == origin && !r.sums.is_empty()).cloned()
+    }
+
+    /// The temporary file open to be written: what an earlier job left, cut after its last
+    /// good block, with the sums of these; or a new one.
+    fn open_part(&mut self, part: &Path, origin: Option<&Origin>) -> io::Result<(File, Vec<String>)> {
+        if let Some(record) = self.record(part, origin)
+            && let Ok(file) = OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOFOLLOW).open(part)
+        {
+            // (or the job that had it ended just now, and the file is its finished copy)
+            let same = |a: fs::Metadata, b: fs::Metadata| (a.dev(), a.ino()) == (b.dev(), b.ino());
+            if !hold(&file) || !fs::symlink_metadata(part).is_ok_and(|p| file.metadata().is_ok_and(|f| same(p, f))) {
+                return Err(io::Error::from_raw_os_error(libc::EBUSY));
+            }
+            let sums = self.good_blocks(&file, &record)?;
+            if !sums.is_empty() {
+                let at = sums.len() as u64 * BLOCK;
+                file.set_len(at)?;
+                (&file).seek(io::SeekFrom::Start(at))?;
+                return Ok((file, sums));
+            }
+        }
+        let _ = fs::remove_file(part);
+        let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o666).open(part)?;
+        hold(&file);
+        Ok((file, Vec::new()))
+    }
+
+    /// The blocks from the start of an unfinished copy that are on the disk as they were
+    /// written. An error only when the job is cancelled.
+    fn good_blocks(&mut self, file: &File, record: &Record) -> io::Result<Vec<String>> {
+        let Ok(meta) = file.metadata() else { return Ok(Vec::new()) };
+        let there = (meta.len() / BLOCK).min(record.sums.len() as u64);
+        if !meta.is_file() || meta.nlink() != 1 || meta.len() > record.origin.size || there == 0 {
+            return Ok(Vec::new());
+        }
+        self.p.step = "resume".into();
+        self.emit_progress(true);
+        let good = if partial::from_disk(file, meta.len()) { self.count_good(file, &record.sums[..there as usize]) } else { Ok(0) };
+        self.p.step.clear();
+        let mut sums = record.sums.clone();
+        sums.truncate(good?);
+        Ok(sums)
+    }
+
+    fn count_good(&mut self, mut file: &File, want: &[String]) -> io::Result<usize> {
+        self.buf.resize(CHUNK, 0);
+        // a file with holes reads them as zeros without asking the disk
+        if file.seek(io::SeekFrom::Start(0)).is_err() {
+            return Ok(0);
+        }
+        for (i, want) in want.iter().enumerate() {
+            let mut sums = Sums::default();
+            let mut left = BLOCK;
+            while left > 0 {
+                let most = left.min(CHUNK as u64) as usize;
+                // a block the disk cannot give back is not a good one
+                let Ok(n @ 1..) = file.read(&mut self.buf[..most]) else { return Ok(i) };
+                sums.add(&self.buf[..n]);
+                left -= n as u64;
+                self.stop()?;
+            }
+            if sums.list.first() != Some(want) {
+                return Ok(i);
+            }
+            self.free(BLOCK);
+        }
+        Ok(want.len())
+    }
+
+    /// A checkpoint inside the copy of a file.
+    fn stop(&mut self) -> io::Result<()> {
+        self.checkpoint().map_err(|_| io::Error::from(io::ErrorKind::Interrupted))
+    }
+
+    /// From here on the copy can be taken up again.
+    fn resumable(&mut self, part: &Path, origin: Origin, disk: Option<String>, sums: &[String]) {
+        // names that are not UTF-8 cannot travel in the JSON
+        if part.to_str().is_none() || origin.src.to_str().is_none() {
+            return;
+        }
+        self.live = Some((part.to_path_buf(), sums.len()));
+        self.rooted = false;
+        emit(&Event::Partial(Record { part: part.to_path_buf(), origin, disk, sums: sums.to_vec() }));
+    }
+
+    /// The blocks summed up since the last time are written; `local`: the file here they are in.
+    fn blocks_written(&mut self, sums: &Sums, local: Option<&File>) -> io::Result<()> {
+        let Some((part, told)) = &mut self.live else { return Ok(()) };
+        if *told == sums.list.len() {
+            return Ok(());
+        }
+        // a disk pulled out keeps only what it was told to, the length of the file too
+        if self.removable
+            && let Some(file) = local
+        {
+            if !self.rooted {
+                // the folders made for it too, which the sync of a file leaves out
+                // SAFETY: an open descriptor; what it cannot write, the next line says
+                unsafe { libc::syncfs(file.as_raw_fd()) };
+            }
+            file.sync_data()?;
+            self.rooted = true;
+        }
+        for sum in &sums.list[*told..] {
+            emit(&Event::Block { part: part.clone(), sum: sum.clone() });
+        }
+        *told = sums.list.len();
+        Ok(())
+    }
+
+    /// The copy in hand is not one to go on with (any more).
+    fn whole(&mut self) {
+        if let Some((part, _)) = self.live.take() {
+            emit(&Event::Whole { part });
+        }
+    }
+
+    /// A copy that stopped: what is there stays, to go on from, unless the user wanted it
+    /// stopped, it is known to be wrong or it has no whole block.
+    fn unfinished(&mut self, e: io::Error, remove: impl FnOnce()) -> io::Error {
+        let wrong = std::mem::take(&mut self.wrong);
+        if (e.kind() != io::ErrorKind::Interrupted || self.alone()) && !wrong && self.live.as_ref().is_some_and(|l| l.1 > 0) {
+            self.kept.extend(self.live.take().map(|l| l.0));
+        } else {
+            remove();
+            self.whole();
+        }
+        e
+    }
+
+    fn alone(&self) -> bool {
+        self.shared.state.lock().unwrap().alone
+    }
+
+    /// Cancelled: nor do the copies that failed before stay.
+    fn drop_kept(&mut self) {
+        for part in std::mem::take(&mut self.kept) {
+            if crate::remote::is_remote(&part) {
+                // its server may be gone: the daemon sees to it
+                continue;
+            }
+            if fs::remove_file(&part).is_ok() {
+                emit(&Event::Whole { part });
+            }
+        }
+    }
+
+    /// Copies a large file block by block, so that it can be taken up again; `sums` are the
+    /// blocks there already.
+    fn fill_blocks(&mut self, mut input: &File, mut output: &File, size: u64, part: &Path, origin: Origin, sums: Vec<String>) -> io::Result<()> {
+        self.buf.resize(CHUNK, 0);
+        if partial::rereads(output) {
+            let disk = part.parent().and_then(partial::disk_of);
+            self.resumable(part, origin, disk, &sums);
+        }
+        let mut sums = Sums::after(sums);
+        let mut at = sums.list.len() as u64 * BLOCK;
+        input.seek(io::SeekFrom::Start(at))?;
+        // a file with holes keeps them (a virtual machine's disk): only its data is copied
+        let sparse = input.metadata().is_ok_and(|m| has_holes(&m));
+        let mut data_end = if sparse { at } else { size };
+        let mut behind = Behind::new();
+        behind.hole(output, at)?;
+        while at < size {
+            if at >= data_end {
+                let (start, end) = next_data(input, at, size)?;
+                output.seek(io::SeekFrom::Start(start))?;
+                // its length tells how far it got
+                output.set_len(start)?;
+                behind.hole(output, start - at)?;
+                sums.zeros(start - at);
+                self.blocks_written(&sums, Some(output))?;
+                self.free(start - at);
+                (at, data_end) = (start, end);
+                self.stop()?;
+                continue;
+            }
+            let want = (data_end - at).min(CHUNK as u64) as usize;
+            let n = match input.read(&mut self.buf[..want]) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                n => n?,
+            };
+            if n == 0 {
+                // the file shrank while we copied it
+                break;
+            }
+            output.write_all(&self.buf[..n])?;
+            behind.wrote(output, n as u64)?;
+            sums.add(&self.buf[..n]);
+            self.blocks_written(&sums, Some(output))?;
+            at += n as u64;
+            self.advance(n as u64);
+            self.stop()?;
+        }
+        if !self.spec.verify {
+            return Ok(());
+        }
+        self.flushing(true);
+        let synced = output.sync_data();
+        self.flushing(false);
+        synced?;
+        // SAFETY: drop the copy from the page cache, so the check reads the disk
+        unsafe { libc::posix_fadvise(output.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+        let mut back = File::open(part)?;
+        self.read_back(&mut back, size, &sums.finish())
+    }
+
+    /// Reads a copy back from where it landed and compares its blocks.
+    fn read_back(&mut self, back: &mut dyn Read, size: u64, want: &[String]) -> io::Result<()> {
+        let phase = std::mem::replace(&mut self.p.phase, "verify".into());
+        self.p.current_done = 0;
+        self.p.current_size = size;
+        let mut check = Sums::default();
+        loop {
+            let n = back.read(&mut self.buf)?;
+            if n == 0 {
+                break;
+            }
+            check.add(&self.buf[..n]);
+            self.p.verify_bytes += n as u64;
+            self.p.current_done += n as u64;
+            self.stop()?;
+        }
+        self.p.phase = phase;
+        if check.finish() != want {
+            self.wrong = true;
+            return Err(io::Error::other(t!("verifica fallita: la copia è diversa dall'originale", "verification failed: the copy differs from the original")));
+        }
+        Ok(())
+    }
+
+    /// The unfinished copies of `Spec::resume` go. Of one that is not there, only when its
+    /// disk is: the daemon keeps the others for when that comes back.
+    fn forget(&mut self) {
+        for r in self.spec.resume.clone() {
+            let ours = r.part.file_name().is_some_and(|n| n.as_bytes().starts_with(b".") && n.as_bytes().ends_with(PART_TAG.as_bytes()));
+            if ours && !crate::remote::is_remote(&r.part) {
+                let here = r.disk.is_some() && r.part.parent().and_then(partial::disk_of) == r.disk;
+                let gone = match fs::symlink_metadata(&r.part) {
+                    Ok(m) => m.is_file() && (here || r.disk.is_none()) && !in_use(&r.part) && fs::remove_file(&r.part).is_ok(),
+                    Err(e) => here && e.kind() == io::ErrorKind::NotFound,
+                };
+                if gone {
+                    emit(&Event::Whole { part: r.part });
+                }
+            }
+        }
+    }
+
+    fn fill(&mut self, input: &File, mut output: &File, size: u64, part: &Path, origin: Option<Origin>, sums: Vec<String>) -> io::Result<()> {
+        if self.clone_works != Some(false) && !self.spec.verify && sums.is_empty() {
             // SAFETY: two open descriptors
             let rc = unsafe { libc::ioctl(output.as_raw_fd(), FICLONE as _, input.as_raw_fd()) };
             if rc == 0 {
@@ -1668,6 +2030,9 @@ impl Engine {
         // SAFETY: an open descriptor; advice only
         unsafe { libc::posix_fadvise(input.as_raw_fd(), 0, 0, libc::POSIX_FADV_SEQUENTIAL) };
         self.p.method = "copy".into();
+        if let Some(origin) = origin {
+            return self.fill_blocks(input, output, size, part, origin, sums);
+        }
         if self.spec.verify {
             return self.fill_verified(input, output, size, part);
         }
@@ -2764,9 +3129,11 @@ pub fn archive_stem(name: &str) -> &str {
 
 /// Marks a temporary file as this live job's: an exclusive lock held as long as the file
 /// is open, so another job copying the same name, or a clean-up, leaves it alone ([`in_use`]).
-pub(super) fn hold(file: &File) {
+/// False when another has it.
+pub(super) fn hold(file: &File) -> bool {
     // SAFETY: a valid descriptor; a filesystem without locks just leaves it unmarked
-    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    rc == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::EWOULDBLOCK)
 }
 
 /// Whether a temporary file is held by a job still running ([`hold`]).
@@ -3409,6 +3776,37 @@ mod tests {
     }
 
     #[test]
+    fn contents_settle_what_dates_cannot() {
+        let d = scratch("contents");
+        let (a, b) = (d.join("a"), d.join("b"));
+        let put = |root: &Path, name: &str, text: &str, at: u64| {
+            fs::create_dir_all(root).unwrap();
+            fs::write(root.join(name), text).unwrap();
+            File::options().write(true).open(root.join(name)).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(at)).unwrap();
+        };
+        for (name, left, right, later) in [("same", "one", "one", 0), ("date", "one", "one", 90), ("content", "one", "two", 0), ("newer", "one", "two", 90)] {
+            put(&a, name, left, 1_000_000);
+            put(&b, name, right, 1_000_000 + later);
+        }
+        let dates = |name: &str| [&a, &b].map(|root| fs::metadata(root.join(name)).unwrap().mtime());
+        let job = |op: &str| {
+            let spec = serde_json::json!({ "op": op, "sources": [a], "dest": b, "contents": true, "members": ["date"] });
+            let mut e = engine(serde_json::from_value(spec).unwrap());
+            assert!(if op == "dates" { e.dates() } else { e.compare() }.is_ok());
+            e
+        };
+        let e = job("compare");
+        assert_eq!((e.p.errors, e.p.files_done, e.p.bytes_done), (0, 4, 12));
+        // only the date: nothing is copied, and the next comparison finds them equal
+        assert!(dates("date")[0] != dates("date")[1]);
+        let e = job("dates");
+        assert_eq!((e.p.errors, e.p.files_done), (0, 1));
+        assert!(dates("date")[0] == dates("date")[1]);
+        assert!(dates("newer")[0] != dates("newer")[1]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn holes_stay_holes() {
         use std::os::unix::fs::FileExt;
         const MIB: u64 = 1 << 20;
@@ -3428,7 +3826,7 @@ mod tests {
                 let mut e = engine(serde_json::from_value(serde_json::json!({ "op": "copy", "sources": [src], "dest": dir, "verify": verify })).unwrap());
                 e.clone_works = Some(false);
                 let output = File::create(&part).unwrap();
-                e.fill(&File::open(&src).unwrap(), &output, size, &part).unwrap();
+                e.fill(&File::open(&src).unwrap(), &output, size, &part, None, Vec::new()).unwrap();
                 assert!(fs::read(&part).unwrap() == whole, "verify {verify}: other contents");
                 assert_eq!(e.p.bytes_done, size);
                 output.sync_all().unwrap();

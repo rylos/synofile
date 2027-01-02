@@ -17,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use super::protocol::{Command, ConflictInfo, Event, Expect, FileState, Landed, Op, Pair, Policy, Progress, Spec, Status};
+use super::partial::{Kept, Store};
 use super::queue::Uses;
 use crate::identity::User;
 
@@ -54,6 +55,10 @@ pub enum Request {
     Ping,
     Submit { user: User, spec: Box<Spec>, info: Info },
     List { user: String, since: u64 },
+    /// whether a job of anybody, stopped ones too, works in these folders
+    Busy { dirs: Vec<PathBuf> },
+    /// what a comparison found, once it is over
+    Found { user: String, id: u64 },
     /// the list of a job's files: the rows changed after revision `since`
     Files { user: String, id: u64, since: u64 },
     Control {
@@ -157,6 +162,8 @@ pub struct JobView {
     pub rows_more: u64,
     pub rows_rev: u64,
     pub waits: Option<Waits>,
+    /// unfinished copies that can go on: how many, and their bytes
+    pub kept: (usize, u64),
     /// the items picked that got another name
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub landed: Vec<Landed>,
@@ -177,6 +184,8 @@ struct Job {
     uses: Uses,
     rows: Vec<Row>,
     again: Vec<Pair>,
+    /// what a comparison found
+    found: Option<serde_json::Value>,
     /// back from the journal, its temporary files still being removed: it
     /// cannot run again yet, and its journal entry stays until done
     cleaning: bool,
@@ -257,7 +266,10 @@ pub fn run() -> std::process::ExitCode {
     // up after them may take a while, the interface should not wait
     {
         let jobs = Arc::clone(&jobs);
-        std::thread::spawn(move || recover(&jobs));
+        std::thread::spawn(move || {
+            recover(&jobs);
+            forget_old(&jobs)
+        });
     }
     let mut next_id = now_ms();
     for stream in listener.incoming() {
@@ -344,6 +356,7 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                 rows_more: 0,
                 rows_rev: 0,
                 waits: None,
+                kept: (0, 0),
                 landed: Vec::new(),
             };
             let uses = Uses::of(&spec);
@@ -363,6 +376,7 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                 uses,
                 rows: Vec::new(),
                 again: Vec::new(),
+                found: None,
                 cleaning: false,
             };
             {
@@ -389,6 +403,17 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                 })
                 .collect();
             serde_json::json!({ "jobs": views, "now": now })
+        }
+        Request::Busy { dirs } => {
+            let dirs = crate::jobs::queue::real_dirs(dirs);
+            let busy = jobs.lock().unwrap().iter().any(|j| (j.cleaning || !j.view.state.finished()) && j.uses.inside(&dirs));
+            serde_json::json!({ "busy": busy })
+        }
+        Request::Found { user, id } => {
+            let mut list = jobs.lock().unwrap();
+            let job = list.iter_mut().find(|j| j.view.id == id && j.owner.eq_ignore_ascii_case(&user));
+            // told once: it may be long, and nobody asks again
+            job.and_then(|j| j.found.take()).unwrap_or_else(|| serde_json::json!({ "error": t!("confronto non trovato: ripetilo", "comparison not found: run it again") }))
         }
         Request::Files { user, id, since } => {
             let list = jobs.lock().unwrap();
@@ -418,6 +443,9 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                     let ok = job.send(&Command::Pause);
                     if ok {
                         job.set_state(State::Paused);
+                        // its disks are idle until it goes on: the next one may use them
+                        drop(list);
+                        schedule(jobs);
                     }
                     ok
                 }
@@ -554,6 +582,22 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                     }
                     return answer;
                 }
+                // the unfinished copies of this job go, with what they take on the disk
+                "unpart" if job.view.state.finished() && !job.cleaning && job.view.kept.0 > 0 => {
+                    job.cleaning = true;
+                    let jobs = Arc::clone(jobs);
+                    // a server may take its time to answer
+                    std::thread::spawn(move || {
+                        let store = Store::new();
+                        forget(store.all().into_iter().filter(|k| k.job == id).collect());
+                        if let Some(job) = jobs.lock().unwrap().iter_mut().find(|j| j.view.id == id) {
+                            job.view.kept = store.of_job(id);
+                            job.cleaning = false;
+                        }
+                        schedule(&jobs);
+                    });
+                    true
+                }
                 "dismiss" if job.view.state.finished() => {
                     list.remove(index);
                     true
@@ -677,7 +721,8 @@ fn blocker(list: &VecDeque<Job>, i: usize) -> Option<(usize, bool)> {
     if me.force {
         return None;
     }
-    // one that waits for an answer leaves its disks idle, and so does one queued behind its files
+    // one that is paused or waits for an answer leaves its disks idle, and so does one queued
+    // behind its files. It goes on at once when told to, whoever uses them then
     let halted = halted(list);
     if let Some((k, _)) = ahead().find(|(k, j)| !halted[*k] && me.uses.shares(&j.uses)) {
         return Some((k, false));
@@ -687,14 +732,15 @@ fn blocker(list: &VecDeque<Job>, i: usize) -> Option<(usize, bool)> {
     (busy.count() + 1 >= MAX_PARALLEL).then(|| first.map(|(k, _)| (k, false))).flatten()
 }
 
-/// The jobs that move nothing until the user answers: those asking, and those
-/// queued behind the files of one of them.
+/// The jobs that move nothing until the user says so: those paused or asking,
+/// and those queued behind the files of one of them.
 fn halted(list: &VecDeque<Job>) -> Vec<bool> {
-    let mut out: Vec<bool> = list.iter().map(|j| j.view.state == State::Conflict).collect();
+    let still = |j: &Job| matches!(j.view.state, State::Conflict | State::Paused);
+    let mut out: Vec<bool> = list.iter().map(still).collect();
     if out.contains(&true) {
         for i in 0..list.len() {
             if list[i].view.state == State::Queued {
-                out[i] = (0..list.len()).any(|k| k != i && out[k] && (k < i || list[k].view.state == State::Conflict) && list[i].uses.needs(&list[k].uses));
+                out[i] = (0..list.len()).any(|k| k != i && out[k] && (k < i || still(&list[k])) && list[i].uses.needs(&list[k].uses));
             }
         }
     }
@@ -762,8 +808,13 @@ fn start_worker(user: &User, spec: &Spec) -> io::Result<std::process::Child> {
             cmd.pre_exec(move || crate::identity::become_raw(uid, gid, &groups));
         }
     }
+    // one without a whole block is a leftover like any other
+    let mut spec = spec.clone();
+    if spec.op != Op::Forget {
+        spec.keep = Store::new().all().into_iter().filter(|k| !k.record.sums.is_empty()).map(|k| k.record.part).collect();
+    }
     let mut child = cmd.spawn()?;
-    let sent = serde_json::to_vec(spec).map_err(io::Error::other).and_then(|mut line| {
+    let sent = serde_json::to_vec(&spec).map_err(io::Error::other).and_then(|mut line| {
         line.push(b'\n');
         child.stdin.as_mut().ok_or_else(|| io::Error::other("no stdin"))?.write_all(&line)
     });
@@ -777,7 +828,19 @@ fn start_worker(user: &User, spec: &Spec) -> io::Result<std::process::Child> {
 }
 
 fn spawn(job: &mut Job) -> io::Result<std::process::ChildStdout> {
-    let mut child = start_worker(&job.user, &job.spec)?;
+    let mut spec = job.spec.clone();
+    if matches!(spec.op, Op::Copy | Op::Move | Op::Sync)
+        && let Some(dest) = &spec.dest
+    {
+        let mine = |k: &Kept| k.user.uid == job.user.uid && !k.record.sums.is_empty() && k.record.part.starts_with(dest);
+        let store = Store::new();
+        spec.resume = store.all().into_iter().filter(mine).map(|k| k.record).collect();
+        // those of its own items are this job's from now on, also if it fails before it gets there
+        for r in spec.resume.iter().filter(|r| spec.sources.iter().chain(&spec.roots).any(|s| r.origin.src.starts_with(s))) {
+            store.begin(&job.user, job.view.id, r.clone());
+        }
+    }
+    let mut child = start_worker(&job.user, &spec)?;
     let stdin = child.stdin.take().ok_or_else(|| io::Error::other("no stdin"))?;
     let stdout = child.stdout.take().ok_or_else(|| io::Error::other("no stdout"))?;
     job.stdin = Some(stdin);
@@ -843,6 +906,15 @@ fn follow(jobs: &Jobs, id: u64, stdout: std::process::ChildStdout) {
                     job.view.again = job.again.len();
                 }
             }
+            Event::Compared { found } => job.found = Some(found),
+            Event::Disk { id: disk } => {
+                job.spec.disk = Some(disk);
+                // also for a retry after a restart of the package
+                journal(&JournalEntry { id, user: job.user.clone(), spec: job.spec.without_secrets(), info: job.view.info.clone(), created: job.view.created });
+            }
+            Event::Partial(record) => Store::new().begin(&job.user, id, record),
+            Event::Block { part, sum } => Store::new().add(&job.user, &part, &sum),
+            Event::Whole { part } => Store::new().end(&job.user, &part),
             Event::Landed(item) => {
                 if job.view.landed.len() < MAX_AGAIN {
                     job.view.landed.push(item);
@@ -862,6 +934,12 @@ fn follow(jobs: &Jobs, id: u64, stdout: std::process::ChildStdout) {
                     Status::Cancelled => State::Cancelled,
                     Status::Failed => State::Failed,
                 });
+                job.view.kept = Store::new().of_job(id);
+                // cancelled: those on a server too, which the worker may not have reached
+                if job.view.state == State::Cancelled && job.view.kept.0 > 0 {
+                    job.view.kept = (0, 0);
+                    std::thread::spawn(move || forget(Store::new().all().into_iter().filter(|k| k.job == id).collect()));
+                }
                 done = true;
             }
         }
@@ -877,9 +955,10 @@ fn follow(jobs: &Jobs, id: u64, stdout: std::process::ChildStdout) {
             if let Some(job) = list.iter_mut().find(|j| j.view.id == id) {
                 job.sample(true);
                 job.view.msg = why;
+                job.view.kept = Store::new().of_job(id);
                 // like a job a restart cut short: its leftovers cleaned, Retry offered
                 job.view.interrupted = true;
-                if job.spec.op != Op::Delete && reachable {
+                if job.spec.op.leaves_files() && reachable {
                     let mut clean = job.spec.clone();
                     clean.op = Op::Cleanup;
                     if job.spec.op != Op::Sync {
@@ -988,7 +1067,7 @@ fn recover(jobs: &Jobs) {
         for e in entries.into_iter().rev() {
             crate::lang::set(&e.spec.lang);
             eprintln!("{} job {} was interrupted by the restart", stamp(), e.id);
-            let needs_cleanup = e.spec.op != Op::Delete && e.spec.dest.is_some();
+            let needs_cleanup = e.spec.op.leaves_files() && e.spec.dest.is_some();
             if needs_cleanup {
                 let mut clean = e.spec.clone();
                 clean.op = Op::Cleanup;
@@ -1025,6 +1104,40 @@ fn recover(jobs: &Jobs) {
     }
 }
 
+/// Removes unfinished copies, as the users they belong to. Those out of reach stay.
+fn forget(mut kept: Vec<Kept>) {
+    while let Some(first) = kept.pop() {
+        let user = first.user.clone();
+        let mut all = vec![first];
+        all.extend(kept.extract_if(.., |k| k.user.uid == user.uid));
+        let mut ids: Vec<String> = all.iter().filter_map(|k| crate::remote::split_path(&k.record.part).map(|p| p.0)).collect();
+        ids.sort();
+        ids.dedup();
+        let resume: Vec<_> = all.into_iter().map(|k| super::partial::Record { sums: Vec::new(), ..k.record }).collect();
+        let mut spec = Spec { op: Op::Forget, resume, lang: crate::lang::code().into(), ..serde_json::from_str(r#"{"op":"forget","sources":[]}"#).unwrap() };
+        spec.remotes = crate::remote::of_user(&user.name, &ids);
+        let Ok(mut child) = start_worker(&user, &spec) else { continue };
+        drop(child.stdin.take());
+        for line in child.stdout.take().into_iter().flat_map(|o| BufReader::new(o).lines()).map_while(Result::ok) {
+            if let Ok(Event::Whole { part }) = serde_json::from_str(&line) {
+                Store::new().end(&user, &part);
+            }
+        }
+        let _ = child.wait();
+    }
+}
+
+/// Unfinished copies nobody went on with in a week go; those on a disk that is away, when
+/// it is back.
+fn forget_old(jobs: &Jobs) -> ! {
+    loop {
+        let old = Store::new().expired();
+        let live: Vec<u64> = jobs.lock().unwrap().iter().filter(|j| !j.view.state.finished()).map(|j| j.view.id).collect();
+        forget(old.into_iter().filter(|k| !live.contains(&k.job)).collect());
+        std::thread::sleep(Duration::from_secs(6 * 3600));
+    }
+}
+
 /// A job of the journal, as the interface shows it after a restart.
 fn interrupted(e: JournalEntry, cleaning: bool) -> Job {
     let view = JobView {
@@ -1050,6 +1163,7 @@ fn interrupted(e: JournalEntry, cleaning: bool) -> Job {
         rows_more: 0,
         rows_rev: 0,
         waits: None,
+        kept: Store::new().of_job(e.id),
         landed: Vec::new(),
     };
     let mut job = Job {
@@ -1067,6 +1181,7 @@ fn interrupted(e: JournalEntry, cleaning: bool) -> Job {
         uses: Uses::default(),
         rows: Vec::new(),
         again: Vec::new(),
+                found: None,
         cleaning,
     };
     job.set_state(State::Failed);
@@ -1153,6 +1268,11 @@ mod tests {
         list.push_back(job(7, "a", "copy", "/:s5/k", Some("/:s6/y")));
         assert_eq!(blocker(&list, 5), Some((0, true)));
         assert_eq!(blocker(&list, 6), None);
+        // the same while it is paused; its disk is still not to be ejected
+        list[0].view.state = State::Paused;
+        assert_eq!((blocker(&list, 1), blocker(&list, 3), blocker(&list, 6)), (None, Some((0, true)), None));
+        let at = |d: &str| list[0].uses.inside(&[PathBuf::from(d)].into());
+        assert!(at("/:s1/x") && at("/:s2") && !at("/:s1/xy") && !at("/:s3"));
         list[0].view.state = State::Done;
         assert_eq!(blocker(&list, 3), None);
         // nothing starts where a clean-up is removing the temporary files

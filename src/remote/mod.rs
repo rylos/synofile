@@ -161,7 +161,7 @@ pub trait Fs: Send {
     fn remove(&self, path: &[String], dir: bool) -> io::Result<()>;
     /// free and total bytes where `path` is
     fn space(&self, path: &[String]) -> Option<(u64, u64)>;
-    fn set_mtime(&self, path: &[String], mtime: i64);
+    fn set_mtime(&self, path: &[String], mtime: i64) -> io::Result<()>;
     /// The permissions of the item itself and its kind (d, f, l): an error where the server
     /// does not tell them, never a guess.
     fn mode(&self, path: &[String]) -> io::Result<(u32, char)> {
@@ -325,6 +325,14 @@ pub fn with_user_key(user: &str, mut c: Conn) -> Conn {
         c.ssh_key = ssh_key(user, false).ok().flatten().map(|(private, _)| private).unwrap_or_default();
     }
     c
+}
+
+/// The saved connections with these ids, secrets included.
+pub fn of_user(user: &str, ids: &[String]) -> Vec<Conn> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    load(user).into_iter().filter(|c| ids.contains(&c.id)).map(|c| with_user_key(user, c)).collect()
 }
 
 /// The connections a job names, as the user keeps them now, secrets
@@ -577,7 +585,7 @@ pub fn probe(args: &[&str]) -> std::process::ExitCode {
             "rm" => fs.remove(&p, false)?,
             "rmdir" => fs.remove(&p, true)?,
             "df" => println!("{:?}", fs.space(&p)),
-            "touch" => fs.set_mtime(&p, args[2].parse().unwrap_or(0)),
+            "touch" => fs.set_mtime(&p, args[2].parse().unwrap_or(0))?,
             _ => return Err(io::Error::other("ops: ls stat get put mkdir mv rm rmdir df touch")),
         }
         eprintln!("done in {:?}", t.elapsed());

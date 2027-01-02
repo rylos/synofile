@@ -8,6 +8,7 @@ import { t, count, LANG, LOCALE } from "./i18n.js";
 import { esc, size, sizeParts, speed, duration, clock, int, baseName, parentOf, dateTime } from "./format.js";
 import { svg } from "./icons.js";
 import { h, $, toast, errorToast } from "./ui.js";
+import { isRemote } from "./conns.js";
 
 const jobs = new Map(); // id -> job
 const local = new Map(); // uploads: id -> controller {pause, resume, cancel, answer}
@@ -22,6 +23,7 @@ let firstPoll = true;
 const dialogs = new Map(); // id -> dialog view
 const seenFinished = new Set();
 const seenConflict = new Set();
+const quiet = new Set(); // comparisons a window waits for
 // failed jobs already shown in the drawer (a poll replaces the job objects)
 const seenFail = new Set();
 
@@ -33,10 +35,12 @@ const OP = {
   compress: { icon: "archive", running: "Compressione in corso", done: "Archivio creato", noun: "Compressione" },
   extract: { icon: "archive", running: "Estrazione in corso", done: "Estrazione completata", noun: "Estrazione" },
   sync: { icon: "refresh", running: "Sincronizzazione in corso", done: "Sincronizzazione completata", noun: "Sincronizzazione" },
+  compare: { icon: "refresh", running: "Confronto in corso", done: "Confronto completato", noun: "Confronto" },
+  dates: { icon: "refresh", running: "Allineamento delle date in corso", done: "Date allineate", noun: "Allineamento delle date" },
   perms: { icon: "shield", running: "Cambio dei permessi in corso", done: "Permessi cambiati", noun: "Permessi" },
 };
 /** Jobs that count items and move no data. */
-const noBytes = (j) => j.op === "delete" || j.op === "perms";
+const noBytes = (j) => j.op === "delete" || j.op === "perms" || j.op === "dates";
 const STATE = {
   queued: "in coda", running: "in corso", paused: "in pausa", conflict: "da decidere",
   done: "completato", failed: "non riuscito", cancelled: "annullato",
@@ -45,6 +49,8 @@ const PHASES = {
   copy: [["scan", "Analisi"], ["copy", "Copia"], ["verify", "Verifica"], ["end", "Fine"]],
   move: [["scan", "Analisi"], ["move", "Spostamento"], ["verify", "Verifica"], ["end", "Fine"]],
   delete: [["scan", "Conteggio"], ["delete", "Eliminazione"], ["end", "Fine"]],
+  compare: [["scan", "Analisi"], ["compare", "Confronto"], ["end", "Fine"]],
+  dates: [["dates", "Date"], ["end", "Fine"]],
   perms: [["perms", "Permessi"], ["end", "Fine"]],
   upload: [["copy", "Trasmissione"], ["end", "Fine"]],
   compress: [["scan", "Analisi"], ["compress", "Compressione"], ["end", "Fine"]],
@@ -122,7 +128,7 @@ function route(job) {
   if (job.op === "delete") return { from, to: job.info.permanent ? t("eliminazione definitiva") : t("Cestino") };
   if (job.op === "perms") return { from, to: t("Permessi") };
   if (job.op === "upload") return { from: t("questo computer"), to: show(job.info.dest) };
-  if (job.op === "extract" || job.op === "sync") return { from: show(job.info.sources[0]), to: show(job.info.dest) };
+  if (job.op === "extract" || job.op === "sync" || job.op === "compare" || job.op === "dates") return { from: show(job.info.sources[0]), to: show(job.info.dest) };
   return { from, to: show(job.info.dest) };
 }
 
@@ -212,6 +218,7 @@ function phaseText(job, st) {
   if (p.scanning) return [t("Conteggio di file e cartelle…"), ""];
   if (p.step === "device") return [t("Scrittura sul dispositivo…"), ""];
   if (p.step === "flush") return [t("Attesa delle ultime scritture sul disco"), ""];
+  if (p.step === "resume") return [t("Controllo della parte già copiata…"), ""];
   const next = job.op === "move" && p.method === "copy"
     ? st.verify ? t("Di ogni file: copia, verifica, poi via l'originale") : t("Di ogni file: copia, poi via l'originale")
     : "";
@@ -238,7 +245,7 @@ function notices(job, st) {
 }
 
 /** Whether "Try again" has something to do: all of a job cut short, or what failed. */
-const canRetry = (job) => job.source !== "local" && finished(job) && job.msg !== "need_password" && (job.interrupted || job.state === "failed" || job.again > 0);
+const canRetry = (job) => job.source !== "local" && job.op !== "compare" && finished(job) && job.msg !== "need_password" && (job.interrupted || job.state === "failed" || job.again > 0);
 
 function merge(update) {
   const old = jobs.get(update.id);
@@ -392,23 +399,68 @@ function onUpdate(job) {
   }
 }
 
+/** The name of a transfer not over yet, paused and waiting ones too, that works in one of these shared folders. */
+export function using(shares) {
+  const inside = (p) => shares.some((n) => p === "/" + n || p?.startsWith("/" + n + "/"));
+  const job = [...jobs.values()].find((j) => active(j) && [...(j.info.sources || []), j.info.dest].some(inside));
+  return job ? title(job) : "";
+}
+
+/** The shared folder to eject after this job: one on a drive that gets unplugged, where all of it arrived. */
+function ejectable(job) {
+  if (job.state !== "done" || job.progress.errors || !job.info.dest) return "";
+  return app.removableShare(job.info.dest)?.name || "";
+}
+
 /** "Copy complete", or "… and verified" for a job that read files back without an error
  * (a move that was only a rename read nothing back). */
 function doneLabel(job, op) {
   return t(job.verify && op.verified && !job.progress.errors && job.progress.verify_bytes > 0 ? op.verified : op.done);
 }
 
+/**
+ * Runs a comparison as a job of the NAS and gives what it found; null when it was stopped.
+ * `progress` gets the job as it goes. Its window, not a notice, tells how it ended.
+ */
+export async function compare(request, progress, signal) {
+  const { id } = await api.newJob({ op: "compare", ...request });
+  quiet.add(id);
+  since = Math.max(0, since - 1);
+  const stop = () => api.control(id, "cancel").catch(() => {});
+  signal.addEventListener("abort", stop);
+  if (signal.aborted) stop();
+  try {
+    for (;;) {
+      await poll();
+      const job = jobs.get(id);
+      if (job && finished(job)) {
+        if (job.state === "cancelled" || signal.aborted) return null;
+        if (job.state === "failed") throw new Error(job.msg);
+        return await api.jobFound(id);
+      }
+      if (job) progress(job);
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 function announce(job) {
+  // a comparison changed nothing, and the window that asked for it shows its end
+  if (job.op === "compare" && quiet.has(job.id)) return;
   const op = OP[job.op] || OP.copy;
   app?.refreshAfter(job);
   if (allFailed(job)) {
     toast(`${title(job)}: ${firstError(job) || t(STATE.failed)}`, { kind: "error", action: t("Dettagli"), onAction: () => openDialog(job.id), timeout: 9000 });
   } else if (job.state === "done") {
     const errs = job.progress.errors;
+    const drive = ejectable(job);
     toast(`${doneLabel(job, op)}${errs ? " · " + count(errs, "errore", "errori", int) : ""}`, {
       kind: errs ? "error" : "ok",
       action: job.info.dest ? t("Apri") : t("Dettagli"),
       onAction: () => (job.info.dest ? app.openPath(job.info.dest) : openDialog(job.id)),
+      ...(drive && { more: [t("Espelli"), () => app.eject(drive, true)], timeout: 12000 }),
     });
   } else if (job.state === "failed" && job.msg === "need_password") {
     openDialog(job.id);
@@ -603,6 +655,17 @@ function renderDrawer() {
         <span class="chip ${shownState(job)}">${t(STATE[shownState(job)])}</span></div>
       <div class="pbar thin mini ${barClass(job)}" style="--p:${(st.pct * 100).toFixed(2)}%"><div class="fill"></div></div>
       <div class="jcard-meta">${meta}</div></div>`);
+    const drive = ejectable(job);
+    if (drive) {
+      const holds = using([drive]);
+      const b = h(`<button type="button" class="icon-btn jcard-eject" ${holds ? "disabled" : ""} title="${holds ? esc(t("Serve ancora a: {j}", { j: holds })) : t("Espelli")}" aria-label="${t("Espelli")}">${svg("eject")}</button>`);
+      b.onclick = (e) => {
+        e.stopPropagation();
+        app.eject(drive, true);
+      };
+      b.onkeydown = (e) => e.stopPropagation();
+      card.querySelector(".jcard-top").append(b);
+    }
     card.onclick = () => openDialog(job.id);
     card.onkeydown = (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
@@ -709,7 +772,9 @@ class JobDialog {
         <button class="btn b-start" hidden>${t("Avvia ora")}</button>
         <button class="btn b-pause"></button>
         <button class="btn b-cancel">${svg("stop")} ${t("Annulla")}</button>
+        <button class="btn b-unpart" hidden></button>
         <button class="btn b-retry" hidden>${svg("refresh")} ${t("Riprova")}</button>
+        <button class="btn b-eject" hidden>${svg("eject")} ${t("Espelli")}</button>
         <button class="btn b-open" hidden>${svg("external")} ${t("Apri destinazione")}</button>
         <button class="btn primary b-close" hidden>${t("Chiudi")}</button>
       </div></dialog>`);
@@ -728,6 +793,15 @@ class JobDialog {
       // the same job again
       this.dlg.close();
       retryAndOpen(this.job);
+    };
+    $(".b-unpart", this.dlg).onclick = (e) => {
+      e.currentTarget.disabled = true; // until the NAS says it is gone
+      control(this.job, "unpart");
+    };
+    $(".b-eject", this.dlg).onclick = () => {
+      const drive = ejectable(this.job);
+      this.dlg.close();
+      if (drive) app.eject(drive, true);
     };
     $(".b-open", this.dlg).onclick = () => {
       this.dlg.close();
@@ -1087,13 +1161,30 @@ class JobDialog {
     $(".b-start", d).hidden = job.state !== "queued" || job.source === "local";
     $(".b-start", d).disabled = !!job.waits?.files;
     $(".b-close", d).hidden = !finished(job);
+    const drive = ejectable(job);
+    const holds = drive && using([drive]);
+    $(".b-eject", d).hidden = !drive;
+    $(".b-eject", d).disabled = !!holds;
+    $(".b-eject", d).title = holds ? t("Serve ancora a: {j}", { j: holds }) : "";
     $(".b-open", d).hidden = !finished(job) || !job.info.dest;
     $(".b-retry", d).hidden = !canRetry(job);
     const part = job.again > 0 && job.state === "done";
-    setHTML($(".b-retry", d), `${svg("refresh")} ${part ? t("Riprova i non riusciti ({n})", { n: int(job.again) }) : t("Riprova")}`);
+    // large files left halfway: they go on from there
+    const kept = finished(job) && job.kept?.[0] > 0 ? job.kept[1] : 0;
+    setHTML($(".b-retry", d), `${svg(kept ? "play" : "refresh")} ${kept ? t("Riprendi") : part ? t("Riprova i non riusciti ({n})", { n: int(job.again) }) : t("Riprova")}`);
+    $(".b-retry", d).title = !kept ? "" : isRemote(job.info.dest || "") && job.op !== "move"
+      ? t("Riparte da dove era arrivato, controllando sul server solo l'ultima parte già copiata: per la certezza usa la copia con verifica")
+      : t("Riparte da dove era arrivato, dopo aver controllato la parte già copiata");
+    $(".b-unpart", d).hidden = !kept;
+    // four buttons would not fit in a row
+    if (kept) $(".b-open", d).hidden = true;
+    setHTML($(".b-unpart", d), `${svg("trash")} ${t("Togli il parziale ({s})", { s: size(kept) })}`);
+    if (!kept) $(".b-unpart", d).disabled = false;
     // no speed limit for uploads from this computer: the browser sends as fast as it can
     const noLimit = noBytes(job) || job.source === "local";
     $(".xf-foot .left", d).style.visibility = finished(job) ? "hidden" : "visible";
+    // Eject takes the room of the controls of a running job
+    $(".xf-foot .left", d).style.display = drive || kept ? "none" : "";
     $(".xf-foot .lim", d).hidden = $(".limit", d).hidden = noLimit;
     const sel = $(".limit", d);
     const mb = Math.round((job.limit || 0) / 1024 / 1024);

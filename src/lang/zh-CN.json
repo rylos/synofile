@@ -76,7 +76,6 @@
   "la destinazione non è più disponibile: disco scollegato o rete caduta?": "目标位置已不可用：磁盘已拔出或网络断开？",
   "la destinazione non è una cartella": "目标位置不是文件夹",
   "la ricerca nelle sottocartelle non funziona dentro un archivio": "压缩包内不支持搜索子文件夹",
-  "la sincronizzazione è tra cartelle del NAS": "仅支持 NAS 文件夹之间的同步",
   "manca la destinazione": "缺少目标位置",
   "nessun conflitto in attesa": "无待处理冲突",
   "nessun elemento selezionato": "未选中任何项目",
@@ -135,5 +134,12 @@
   "l'archivio contiene nomi che questo disco non accetta: copialo prima in una cartella del NAS": "压缩包中有此磁盘不接受的名称：请先将其复制到 NAS 的文件夹中",
   "i permessi si cambiano solo sui server SFTP": "只能在 SFTP 服务器上更改权限",
   "il disco non ha scritto tutto: {}": "磁盘未能写入全部内容：{}",
-  "è cambiato nel frattempo: resta dov'è": "期间已更改：保留在原处"
+  "è cambiato nel frattempo: resta dov'è": "期间已更改：保留在原处",
+  "cambiato durante il confronto": "比较期间发生更改",
+  "collegamento o file speciale: non confrontato": "链接或特殊文件：未比较",
+  "confronto non trovato: ripetilo": "未找到比较结果：请重新比较",
+  "la data non è stata accettata": "日期未被接受",
+  "la data non è stata accettata per {} file: al prossimo confronto risulteranno diversi": "有 {} 个文件的日期未被接受：下次比较时会显示为不同",
+  "si sincronizza con un server una cartella del NAS, non due server tra loro": "只能在 NAS 文件夹与服务器之间同步，不能在两个服务器之间同步",
+  "l'originale è cambiato durante la copia": "复制期间原文件发生了更改"
 }
