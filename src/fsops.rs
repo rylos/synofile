@@ -386,9 +386,13 @@ pub fn rename_many(dir: &Path, pairs: &[(String, String)]) -> Vec<Renamed> {
         *seen.entry(b.as_str()).or_default() += 1;
     }
     let mut out: Vec<Renamed> = pairs.iter().map(|(a, b)| Renamed { from: a.clone(), to: b.clone(), error: None }).collect();
+    let strict = crate::destname::refuses(dir, &[]);
     for r in out.iter_mut() {
+        let refused = if strict { crate::destname::check(&r.to).err() } else { None };
         let problem = if crate::shares::valid_name(&r.from).is_err() || crate::shares::valid_name(&r.to).is_err() {
             Some(t!("nome non valido", "invalid name"))
+        } else if let Some(e) = refused {
+            Some(e.message)
         } else if seen[r.to.as_str()] > 1 {
             Some(t!("due elementi avrebbero lo stesso nome", "two items would get the same name"))
         } else if fs::symlink_metadata(dir.join(&r.from)).is_err() {
@@ -740,6 +744,7 @@ pub fn describe(e: &io::Error) -> String {
         Some(libc::ENOTDIR) => t!("non è una cartella", "not a folder"),
         Some(libc::EXDEV) => t!("volumi diversi", "different volumes"),
         Some(libc::EIO) => t!("errore di lettura o scrittura del disco", "disk read or write error"),
+        Some(libc::ENODEV | libc::ENXIO) => t!("il disco non è più collegato", "the disk is no longer connected"),
         Some(libc::EBUSY) => t!("in uso", "in use"),
         Some(libc::ELOOP) => t!("troppi collegamenti simbolici", "too many symbolic links"),
         _ => e.to_string(),

@@ -42,7 +42,18 @@ impl Uses {
         if let Some(d) = &dest {
             match spec.op {
                 Op::Copy | Op::Move if !spec.pairs.is_empty() => writes.extend(real(spec.pairs.iter().map(|p| p.dst.clone()).collect(), false)),
-                Op::Copy | Op::Move => writes.extend(sources.iter().filter_map(|s| s.file_name()).map(|n| d.join(n))),
+                Op::Copy | Op::Move => {
+                    // about the name it will get there: two that clash get a number only in the worker
+                    let fits = crate::destname::refuses(d, &spec.remotes);
+                    if !spec.into.is_empty() {
+                        writes.extend(spec.into.iter().map(|n| d.join(n)));
+                    }
+                    let name = |n: &std::ffi::OsStr| match n.to_str() {
+                        Some(n) if fits => crate::destname::fit(n).into_owned().into(),
+                        _ => n.to_os_string(),
+                    };
+                    writes.extend(sources.iter().filter_map(|s| s.file_name()).map(|n| d.join(name(n))));
+                }
                 Op::Sync => {
                     writes.insert(d.clone());
                 }
@@ -57,7 +68,7 @@ impl Uses {
             reads: sources.into_iter().collect(),
             writes,
             into,
-            removes: matches!(spec.op, Op::Move | Op::Delete),
+            removes: matches!(spec.op, Op::Move | Op::Delete | Op::Perms),
         }
     }
 
@@ -153,7 +164,7 @@ fn real_dir(dir: &Path) -> PathBuf {
 /// A disk counts where it is written to; where it is only read from, when two
 /// readers get in each other's way: a spinning disk, a USB drive, a server.
 fn keys(spec: &Spec, sources: &[PathBuf], dest: Option<&Path>, mounts: &str) -> Vec<String> {
-    if spec.op == Op::Delete || spec.op == Op::Cleanup || at_once(spec, sources, dest, mounts) {
+    if matches!(spec.op, Op::Delete | Op::Cleanup | Op::Perms) || at_once(spec, sources, dest, mounts) {
         return Vec::new();
     }
     let mut dirs: Vec<(&Path, bool)> = sources.iter().filter_map(|s| s.parent()).map(|d| (d, false)).collect();
@@ -220,23 +231,12 @@ fn place_keys(dir: &Path, written: bool, remotes: &[crate::remote::Conn], mounts
             place = PathBuf::from(m.source);
             continue;
         }
-        let mut disks = Vec::new();
-        if m.source.starts_with("/dev/")
-            && let Ok(meta) = std::fs::metadata(&m.source)
-        {
-            let (major, minor) = (libc::major(meta.rdev()), libc::minor(meta.rdev()));
-            let device = PathBuf::from(format!("/sys/dev/block/{major}:{minor}"));
-            let members = if m.kind == "btrfs" { btrfs_members(&device, Path::new("/sys/fs/btrfs")) } else { Vec::new() };
-            if members.is_empty() {
-                disks_of(&device, &mut disks, 0);
-            }
-            members.iter().for_each(|d| disks_of(d, &mut disks, 0));
-        }
+        let disks = m.disks();
         // no disk to be seen under it: the volume itself
         if disks.is_empty() {
             return vec![format!("vol:{}", m.volume())];
         }
-        return disks.into_iter().filter(|(_, slow)| written || *slow).map(|(d, _)| format!("disk:{d}")).collect();
+        return disks.into_iter().filter(|d| written || d.slow).map(|d| format!("disk:{}", d.name)).collect();
     }
     Vec::new()
 }
@@ -255,6 +255,36 @@ impl Mount {
     fn volume(&self) -> &str {
         if self.network || self.source.starts_with('/') { &self.source } else { self.at.to_str().unwrap_or(&self.source) }
     }
+
+    fn disks(&self) -> Vec<Disk> {
+        let mut disks = Vec::new();
+        if self.source.starts_with("/dev/")
+            && let Ok(meta) = std::fs::metadata(&self.source)
+        {
+            let (major, minor) = (libc::major(meta.rdev()), libc::minor(meta.rdev()));
+            let device = PathBuf::from(format!("/sys/dev/block/{major}:{minor}"));
+            let members = if self.kind == "btrfs" { btrfs_members(&device, Path::new("/sys/fs/btrfs")) } else { Vec::new() };
+            if members.is_empty() {
+                disks_of(&device, &mut disks, 0);
+            }
+            members.iter().for_each(|d| disks_of(d, &mut disks, 0));
+        }
+        disks
+    }
+}
+
+/// The file system a folder is on.
+pub fn fs_kind(dir: &Path) -> Option<String> {
+    mount_of(&real_dir(dir), &std::fs::read_to_string("/proc/self/mountinfo").ok()?).map(|m| m.kind)
+}
+
+/// Whether a folder is on a disk that gets pulled out.
+pub fn removable(dir: &Path) -> bool {
+    // a test disk, which is none (debug builds only)
+    if cfg!(debug_assertions) && std::env::var_os("SYNOFILE_DEV_REMOVABLE").is_some_and(|d| dir.starts_with(d)) {
+        return true;
+    }
+    std::fs::read_to_string("/proc/self/mountinfo").ok().and_then(|t| mount_of(&real_dir(dir), &t)).is_some_and(|m| m.disks().iter().any(|d| d.external))
 }
 
 /// The mount holding `p`, from /proc/self/mountinfo. The last line wins
@@ -307,9 +337,16 @@ fn btrfs_members(device: &Path, all: &Path) -> Vec<PathBuf> {
     Vec::new()
 }
 
-/// The physical disks under a block device (a volume, its RAID, a partition),
-/// each with whether two readers slow it down.
-fn disks_of(sys: &Path, out: &mut Vec<(String, bool)>, depth: u32) {
+/// A physical disk.
+struct Disk {
+    name: String,
+    /// two readers slow it down
+    slow: bool,
+    external: bool,
+}
+
+/// The physical disks under a block device (a volume, its RAID, a partition).
+fn disks_of(sys: &Path, out: &mut Vec<Disk>, depth: u32) {
     let Ok(mut dir) = std::fs::canonicalize(sys) else { return };
     if dir.join("partition").exists() {
         dir.pop();
@@ -320,11 +357,23 @@ fn disks_of(sys: &Path, out: &mut Vec<(String, bool)>, depth: u32) {
         return;
     }
     let is = |f: &str| std::fs::read_to_string(dir.join(f)).is_ok_and(|t| t.trim() == "1");
-    let slow = is("queue/rotational") || is("removable") || dir.components().any(|c| c.as_os_str().to_string_lossy().starts_with("usb"));
+    let external = external(&dir);
+    let slow = is("queue/rotational") || external;
     let name = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    if !out.iter().any(|(n, _)| *n == name) {
-        out.push((name, slow));
+    if !out.iter().any(|d| d.name == name) {
+        out.push(Disk { name, slow, external });
     }
+}
+
+/// Whether a disk (its real folder in /sys) is one that gets pulled out: USB
+/// or a memory card. `removable` alone is not enough: some Synology say 1 of
+/// the disks inside, which hang from an `ataN`.
+fn external(dir: &Path) -> bool {
+    let has = |kind: &str, digits: bool| {
+        dir.components().any(|c| c.as_os_str().to_str().and_then(|c| c.strip_prefix(kind)).is_some_and(|n| !digits || !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+    };
+    let says = |f: &str, what: &str| std::fs::read_to_string(dir.join(f)).is_ok_and(|t| t.trim() == what);
+    has("usb", false) || says("removable", "1") && !has("ata", true) || has("mmcblk", false) && says("device/type", "SD")
 }
 
 #[cfg(test)]
@@ -432,6 +481,25 @@ mod tests {
         // the encrypted folder counts as the volume it is on
         assert_eq!(place_keys(Path::new("/volume2/prj/a"), true, &[], TABLE), place_keys(Path::new("/volume2/x"), true, &[], TABLE));
         assert_eq!((host_of("me@box:/srv"), host_of("box:/srv")), ("box", "box"));
+    }
+
+    #[test]
+    fn disks_that_get_pulled_out() {
+        let sys = std::env::temp_dir().join(format!("synofile-sys-{}", std::process::id()));
+        let disk = |path: &str, files: &[(&str, &str)]| {
+            let dir = sys.join(path);
+            std::fs::create_dir_all(dir.join("device")).unwrap();
+            files.iter().for_each(|(f, text)| std::fs::write(dir.join(f), text).unwrap());
+            external(&dir)
+        };
+        assert!(disk("pci0/usb2/2-1/host9/block/sdq", &[("removable", "0\n")]));
+        // srv03: a disk inside that says it is removable
+        assert!(!disk("pci0/ata3/host2/target2:0:0/block/sda", &[("removable", "1\n")]));
+        assert!(!disk("pci0/ata1/host0/block/sdd", &[("removable", "0\n")]));
+        assert!(disk("pci0/host7/block/sdx", &[("removable", "1\n")]));
+        assert!(disk("pci0/mmc0/block/mmcblk0", &[("removable", "0\n"), ("device/type", "SD\n")]));
+        assert!(!disk("pci0/mmc1/block/mmcblk1", &[("removable", "0\n"), ("device/type", "MMC\n")]));
+        std::fs::remove_dir_all(sys).unwrap();
     }
 
     #[test]

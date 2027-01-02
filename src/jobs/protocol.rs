@@ -20,6 +20,34 @@ pub enum Op {
     /// folder synchronization: `members`, paths under the one source,
     /// copied into `dest` at the same paths, replacing what is there
     Sync,
+    /// the permissions of items on an SFTP server (`Spec::mode`)
+    Perms,
+}
+
+/// A change of permissions: only the bits of `mask` change, to those of `bits`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mode {
+    pub mask: u32,
+    pub bits: u32,
+    /// all that is in the folders too
+    #[serde(default)]
+    pub deep: bool,
+}
+
+impl Mode {
+    /// The mode of an item after the change. Inside a folder (`inner`) the right to execute
+    /// goes to folders and to files that some may execute already (chmod's `X`).
+    pub fn of(&self, old: u32, dir: bool, inner: bool) -> u32 {
+        let mut mask = self.mask & 0o7777;
+        if inner && !dir {
+            if old & 0o111 == 0 {
+                mask &= !(self.bits & 0o111);
+            }
+            // setuid, setgid and sticky are for the items picked and for folders
+            mask &= 0o777;
+        }
+        (old & 0o7777 & !mask) | (self.bits & mask)
+    }
 }
 
 /// What to do when the destination already has an item of that name.
@@ -75,9 +103,18 @@ pub struct Spec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<String>,
     /// sync: for each of `members`, both sides as the comparison saw them;
-    /// an item that changed since is skipped, never copied over
+    /// an item that changed since is skipped, never copied over.
+    /// delete: for each of `sources`, as `src`, what it was: one that changed stays
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expect: Vec<Expect>,
+    /// sync: where each of `members` goes under `dest`, when not at the same
+    /// path (names the destination does not take).
+    /// copy and move: the name each of `sources` gets in `dest` (an undo gives the own one back)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub into: Vec<String>,
+    /// perms: what changes
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<Mode>,
     /// the remote connections the paths name (`/:<id>/…`), secrets included
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remotes: Vec<crate::remote::Conn>,
@@ -123,6 +160,18 @@ pub struct RowChange {
     pub s: FileState,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub msg: String,
+    /// the name it got, when the destination did not take its own
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub to: String,
+}
+
+/// An item picked that landed under another name, for the undo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Landed {
+    pub src: String,
+    pub to: String,
+    /// nothing had that name before
+    pub fresh: bool,
 }
 
 impl Spec {
@@ -180,6 +229,7 @@ pub enum Event {
     Rows { set: Vec<RowChange> },
     /// an item that can be tried again
     Again(Pair),
+    Landed(Landed),
     Done { status: Status, msg: String },
 }
 
@@ -228,6 +278,9 @@ pub struct Progress {
     /// the volume is filling up: bytes still to write, bytes free
     #[serde(default)]
     pub short: Option<(u64, u64)>,
+    /// items that got another name, one the destination takes
+    #[serde(default)]
+    pub adapted: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -294,6 +347,8 @@ mod tests {
             password: Some("archive-secret".into()),
             members: Vec::new(),
             expect: Vec::new(),
+            into: Vec::new(),
+            mode: None,
             remotes: vec![conn],
             pairs: Vec::new(),
             roots: Vec::new(),

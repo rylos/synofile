@@ -2,6 +2,7 @@
 // Methods of App (main.js).
 
 import { sharePermissions } from "./perms.js";
+import { changeModes } from "./modes.js";
 import { prefs, save } from "./prefs.js";
 import { t, count } from "./i18n.js";
 import { int, parentOf, baseName, isDirLike } from "./format.js";
@@ -11,7 +12,7 @@ import { openMenu, copyText, toast } from "./ui.js";
 import { openSettings, openAbout } from "./settings.js";
 import { isRemote } from "./conns.js";
 import { selectByPattern, selectDifferences } from "./select.js";
-import { undo, undoLabel } from "./undo.js";
+import { undo, undoLabel, redo, redoLabel } from "./undo.js";
 import { findDuplicates } from "./dupes.js";
 import { syncFolders } from "./sync.js";
 import { GROUPS } from "./pane.js";
@@ -103,6 +104,7 @@ export const menuMethods = {
       !many && entry.full !== undefined && !ro && !remote && { label: t("Svuota il Cestino"), icon: "trash", danger: true, action: () => this.emptyBin(entry.path) },
       "-",
       { label: t("Proprietà"), icon: "info", key: "Ctrl+I", action: () => (prefs.info ? this.infoRoom() : this.toggleInfo()) },
+      !ro && !fixed && remote && this.connOf(pane.path)?.kind === "sftp" && { label: t("Permessi…"), icon: "shield", action: () => changeModes(list) },
       !many && shareObj && !shareObj.home && shareObj.volume && !this.removableShare(entry.path) && { label: t("Permessi…"), icon: "shield", action: () => sharePermissions(shareObj) },
       !many && share && this.removableShare(entry.path) && "-",
       !many && share && this.removableShare(entry.path) && { label: t("Espelli"), icon: "eject", action: () => this.eject(entry.name) },
@@ -148,6 +150,7 @@ export const menuMethods = {
     const r = anchor.getBoundingClientRect();
     const fav = (prefs.favorites || []).some((f) => f.path === pane.path);
     const undoing = undoLabel();
+    const redoing = redoLabel();
     // the buttons a narrow pane has no room for
     const away = [...pane.el.querySelectorAll(".toolbar button:not(.crumb, .crumb-more)")].filter((b) => !b.offsetWidth);
     openMenu(r.right - 240, r.bottom + 4, [
@@ -157,6 +160,7 @@ export const menuMethods = {
       }),
       "-",
       { label: undoing ? t("Annulla: {s}", { s: undoing }) : t("Niente da annullare"), icon: "undo", key: "Ctrl+Z", disabled: !undoing, action: () => undo() },
+      { label: redoing ? t("Ripeti: {s}", { s: redoing }) : t("Niente da ripetere"), icon: "redo", key: "Ctrl+Y", disabled: !redoing, action: () => redo() },
       "-",
       { label: t("Seleziona tutto"), key: "Ctrl+A", action: () => pane.selectAll() },
       { label: t("Inverti selezione"), key: "Ctrl+Shift+I", action: () => pane.invertSelection() },

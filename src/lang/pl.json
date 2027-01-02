@@ -20,6 +20,7 @@
  "dai un nome alla connessione": "nadaj nazwę połączeniu",
  "destinazione: {}": "miejsce docelowe: {}",
  "elemento non trovato nell'archivio": "nie znaleziono elementu w archiwum",
+ "il disco non è più collegato": "dysk nie jest już podłączony",
  "errore di lettura o scrittura del disco": "błąd odczytu lub zapisu dysku",
  "esiste già": "już istnieje",
  "esiste già un elemento con questo nome": "element o tej nazwie już istnieje",
@@ -129,5 +130,10 @@
  "l'elenco delle connessioni non si legge: {}": "nie można odczytać listy połączeń: {}",
  "l'originale è cambiato durante lo spostamento: resta dov'è": "oryginał zmienił się podczas przenoszenia: pozostaje na miejscu",
  "non sostituito, e il file di prima è rimasto con il nome «{}»: {}": "nie zastąpiono, a poprzedni plik ma teraz nazwę „{}”: {}",
- "è già in questa cartella, raggiunta per un'altra via: non spostato": "jest już w tym folderze, otwartym inną drogą: nie przeniesiono"
+ "è già in questa cartella, raggiunta per un'altra via: non spostato": "jest już w tym folderze, otwartym inną drogą: nie przeniesiono",
+ "il nome non può finire con un punto o uno spazio, né contenere caratteri di controllo": "nazwa nie może kończyć się kropką ani spacją, ani zawierać znaków sterujących",
+ "l'archivio contiene nomi che questo disco non accetta: copialo prima in una cartella del NAS": "archiwum zawiera nazwy, których ten dysk nie przyjmuje: najpierw skopiuj je do folderu na serwerze NAS",
+ "i permessi si cambiano solo sui server SFTP": "uprawnienia można zmieniać tylko na serwerach SFTP",
+ "il disco non ha scritto tutto: {}": "dysk nie zapisał wszystkiego: {}",
+ "è cambiato nel frattempo: resta dov'è": "zmieniono w międzyczasie: zostaje na miejscu"
 }

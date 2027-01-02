@@ -33,6 +33,9 @@ export function action(d, mode) {
   return "";
 }
 
+/** The path of a difference on the right: other names where that side does not take them. */
+const pathB = (d) => d.path_b ?? d.path;
+
 export function syncFolders(app, paneA, paneB) {
   let a = paneA.path;
   let b = paneB.path;
@@ -111,7 +114,7 @@ export function syncFolders(app, paneA, paneB) {
     q(".sync-list").innerHTML = shown.map((p, i) => `<label class="sync-item act-${p.act || "none"}" title="${esc(WHAT[p.d.what])}">
         <input type="checkbox" data-i="${i}"${p.on ? " checked" : ""}${p.act ? "" : " disabled"}>
         <span class="sync-arrow" title="${esc(p.act === "a2b" ? t("copia a destra") : p.act === "b2a" ? t("copia a sinistra") : p.act === "del" ? t("nel Cestino") : WHAT[p.d.what])}">${ARROW[p.act]}</span>
-        <span class="sync-path" title="${esc(p.d.path)}">${esc(p.d.path)}${p.d.dir ? "/" : ""}</span>
+        <span class="sync-path" title="${esc(p.d.path_b ? `${p.d.path} → ${p.d.path_b}` : p.d.path)}">${esc(p.d.what === "b" ? pathB(p.d) : p.d.path)}${p.d.dir ? "/" : ""}</span>
         <span class="sync-side">${esc(side(p.d.a, p.d.dir))}</span><span class="sync-side">${esc(side(p.d.b, p.d.dir))}</span></label>`).join("")
       + (plan.length > shown.length ? `<div class="hint">${esc(t("e altri {n}", { n: int(plan.length - shown.length) }))}</div>` : "");
     updateFoot();
@@ -161,13 +164,14 @@ export function syncFolders(app, paneA, paneB) {
 
   q(".s-run").onclick = async () => {
     const on = plan.filter((p) => p.on);
-    const pick = (k) => on.filter((p) => p.act === k).map((p) => p.d.path);
+    const pick = (k, path) => on.filter((p) => p.act === k).map((p) => path(p.d));
+    const pathA = (d) => d.path;
     // each side as compared: the NAS skips what changed since
     const seen = (s) => (s ? { size: s.size, mtime: s.mtime } : null);
     const expect = (k, flip) => on.filter((p) => p.act === k).map((p) => ({ src: seen(flip ? p.d.b : p.d.a), dst: seen(flip ? p.d.a : p.d.b) }));
-    const toB = pick("a2b");
-    const toA = pick("b2a");
-    const del = pick("del");
+    const toB = pick("a2b", pathA);
+    const toA = pick("b2a", pathB);
+    const del = pick("del", pathB);
     if (del.length) {
       const ok = await confirmBox({
         title: bRecycle ? t("Spostare nel Cestino?") : t("Eliminare definitivamente?"),
@@ -182,8 +186,8 @@ export function syncFolders(app, paneA, paneB) {
       if (!ok) return;
     }
     dlg.close();
-    if (toB.length) await transfers.start({ op: "sync", sources: [a], dest: b, members: toB, expect: expect("a2b", false), conflict: "overwrite" });
-    if (toA.length) await transfers.start({ op: "sync", sources: [b], dest: a, members: toA, expect: expect("b2a", true), conflict: "overwrite" });
+    if (toB.length) await transfers.start({ op: "sync", sources: [a], dest: b, members: toB, into: pick("a2b", pathB), expect: expect("a2b", false), conflict: "overwrite" });
+    if (toA.length) await transfers.start({ op: "sync", sources: [b], dest: a, members: toA, into: pick("b2a", pathA), expect: expect("b2a", true), conflict: "overwrite" });
     if (del.length) await transfers.start({ op: "delete", sources: del.map((p) => joinPath(b, p)), permanent: !bRecycle });
     if (!toB.length && !toA.length && !del.length) toast(t("Niente da fare"));
   };

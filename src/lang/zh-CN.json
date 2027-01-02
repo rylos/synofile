@@ -29,6 +29,7 @@
   "destinazione: {}": "目标位置：{}",
   "due elementi avrebbero lo stesso nome": "两个项目将重名",
   "elemento non trovato nell'archivio": "压缩包内未找到该项目",
+  "il disco non è più collegato": "磁盘已断开连接",
   "errore di lettura o scrittura del disco": "磁盘读写错误",
   "esiste già": "已存在",
   "esiste già un elemento con questo nome": "已存在同名项目",
@@ -129,5 +130,10 @@
   "{} saltati": "跳过 {} 个",
   "{} saltati, {} errori": "跳过 {} 个，{} 个错误",
   "è già in questa cartella, raggiunta per un'altra via: non spostato": "已通过其他路径位于此文件夹中：未移动",
-  "è una cartella": "是一个文件夹"
+  "è una cartella": "是一个文件夹",
+  "il nome non può finire con un punto o uno spazio, né contenere caratteri di controllo": "名称不能以句点或空格结尾，也不能包含控制字符",
+  "l'archivio contiene nomi che questo disco non accetta: copialo prima in una cartella del NAS": "压缩包中有此磁盘不接受的名称：请先将其复制到 NAS 的文件夹中",
+  "i permessi si cambiano solo sui server SFTP": "只能在 SFTP 服务器上更改权限",
+  "il disco non ha scritto tutto: {}": "磁盘未能写入全部内容：{}",
+  "è cambiato nel frattempo: resta dov'è": "期间已更改：保留在原处"
 }

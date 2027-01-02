@@ -14,6 +14,7 @@ import { esc, size, joinPath } from "./format.js";
 import { registerLocal, updateLocal } from "./transfers.js";
 import { dialog, errorToast } from "./ui.js";
 import { svg } from "./icons.js";
+import { fitItems } from "./destname.js";
 
 const CHUNK = 16 * 1024 * 1024;
 // chunks in flight at once
@@ -89,14 +90,25 @@ function freeName(name, used) {
 export async function upload(dest, items, onDone) {
   if (!items.length) return;
   // what the destination already has, among the top-level names
-  const tops = [...new Set(items.map((i) => i.rel.split("/")[0]))];
-  const dirTops = new Set(items.filter((i) => i.dir || i.rel.includes("/")).map((i) => i.rel.split("/")[0]));
+  const topsOf = () => [...new Set(items.map((i) => i.rel.split("/")[0]))];
+  let tops = topsOf();
+  let adapted = 0;
   let taken = [];
   try {
-    taken = (await api.exists(dest, tops)).taken;
+    let found = await api.exists(dest, tops);
+    if (found.windows) {
+      // a disk or a server that does not take every name
+      ({ items, adapted } = fitItems(items));
+      if (adapted) {
+        tops = topsOf();
+        found = await api.exists(dest, tops);
+      }
+    }
+    taken = found.taken;
   } catch (e) {
     return errorToast(e);
   }
+  const dirTops = new Set(items.filter((i) => i.dir || i.rel.includes("/")).map((i) => i.rel.split("/")[0]));
   let policy = ["overwrite", "skip", "rename", "newer"].includes(prefs.conflict) ? prefs.conflict : "ask";
   if (taken.length && policy === "ask") policy = await askConflicts(taken);
   if (policy === "cancel") return;
@@ -157,7 +169,7 @@ export async function upload(dest, items, onDone) {
     msg: "",
     progress: {
       phase: "copy", bytes_total: total, bytes_done: skippedBytes, files_total: files.length + skippedFiles, files_done: skippedFiles, dirs: dirs.size,
-      skipped: skippedFiles, errors: 0, current: "", current_size: 0, current_done: 0, method: "copy", instant: 0, scanning: false, verify_bytes: 0,
+      skipped: skippedFiles, errors: 0, current: "", current_size: 0, current_done: 0, method: "copy", instant: 0, scanning: false, verify_bytes: 0, adapted,
     },
     samples: [[0, 0, 0, 0]],
   };

@@ -20,6 +20,7 @@
  "dai un nome alla connessione": "donnez un nom à la connexion",
  "destinazione: {}": "destination : {}",
  "elemento non trovato nell'archivio": "élément introuvable dans l'archive",
+ "il disco non è più collegato": "le disque n'est plus connecté",
  "errore di lettura o scrittura del disco": "erreur de lecture ou d'écriture sur le disque",
  "esiste già": "existe déjà",
  "esiste già un elemento con questo nome": "un élément portant ce nom existe déjà",
@@ -129,5 +130,10 @@
  "l'elenco delle connessioni non si legge: {}": "la liste des connexions est illisible : {}",
  "l'originale è cambiato durante lo spostamento: resta dov'è": "l'original a changé pendant le déplacement : il reste où il est",
  "non sostituito, e il file di prima è rimasto con il nome «{}»: {}": "non remplacé, et le fichier précédent est resté sous le nom « {} » : {}",
- "è già in questa cartella, raggiunta per un'altra via: non spostato": "déjà dans ce dossier, atteint par un autre chemin : non déplacé"
+ "è già in questa cartella, raggiunta per un'altra via: non spostato": "déjà dans ce dossier, atteint par un autre chemin : non déplacé",
+ "il nome non può finire con un punto o uno spazio, né contenere caratteri di controllo": "le nom ne peut pas se terminer par un point ou une espace, ni contenir de caractères de contrôle",
+ "l'archivio contiene nomi che questo disco non accetta: copialo prima in una cartella del NAS": "l'archive contient des noms que ce disque n'accepte pas : copiez-la d'abord dans un dossier du NAS",
+ "i permessi si cambiano solo sui server SFTP": "les permissions ne se modifient que sur les serveurs SFTP",
+ "il disco non ha scritto tutto: {}": "le disque n'a pas tout écrit : {}",
+ "è cambiato nel frattempo: resta dov'è": "modifié entre-temps : reste à sa place"
 }

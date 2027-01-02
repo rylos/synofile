@@ -6,7 +6,7 @@ import * as transfers from "./transfers.js";
 import { openSettings } from "./settings.js";
 import { isRemote } from "./conns.js";
 import { selectByPattern, selectDifferences } from "./select.js";
-import { undo } from "./undo.js";
+import { undo, redo } from "./undo.js";
 import { advancedSearch } from "./advsearch.js";
 
 // the kinds of image a paste takes, the first one offered in this order
@@ -91,6 +91,7 @@ export const keyMethods = {
       if (ctrl && k === "3") return run(() => pane.setView("columns"));
       if (ctrl && k.toLowerCase() === "a") return run(() => pane.selectAll());
       if (ctrl && !e.shiftKey && k.toLowerCase() === "z") return run(() => undo());
+      if (ctrl && (e.shiftKey ? k.toLowerCase() === "z" : k.toLowerCase() === "y")) return run(() => redo());
       if (ctrl && e.shiftKey && k.toLowerCase() === "c") return run(() => this.copyPaths(pane.targets(), isRemote(pane.path) ? "smb" : "nas"));
       // text selected on the page (the info panel, a notice) is what Ctrl+C copies, not the files
       if (ctrl && k.toLowerCase() === "c" && getSelection().toString()) return;

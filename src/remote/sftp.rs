@@ -314,6 +314,18 @@ impl Fs for Sftp {
         attrs.atime = Some(mtime.max(0) as u32);
         let _ = self.rt.block_on(self.sftp.set_metadata(Self::path(path), attrs));
     }
+
+    fn mode(&self, path: &[String]) -> io::Result<(u32, char)> {
+        let a = self.rt.block_on(self.sftp.symlink_metadata(Self::path(path))).map_err(map)?;
+        let mode = a.permissions.ok_or_else(|| errno(libc::EOPNOTSUPP))?;
+        Ok((mode & 0o7777, Self::entry(String::new(), &a).kind))
+    }
+
+    fn set_mode(&self, path: &[String], mode: u32) -> io::Result<()> {
+        let mut attrs = FileAttributes::empty();
+        attrs.permissions = Some(mode & 0o7777);
+        self.rt.block_on(self.sftp.set_metadata(Self::path(path), attrs)).map_err(map)
+    }
 }
 
 type RFile = russh_sftp::client::fs::File;

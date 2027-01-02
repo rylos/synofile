@@ -172,11 +172,21 @@ fn shares_info(user: &User, shares: &[Share]) -> Value {
 /// `rel` ("Foto/2024/Mare") below `dir`, each part a valid name.
 fn nested(dir: &Path, rel: &str) -> Result<PathBuf, ApiError> {
     let mut path = dir.to_path_buf();
+    let strict = crate::destname::refuses(dir, &[]);
     for part in rel.split('/') {
         shares::valid_name(part)?;
+        if strict {
+            crate::destname::check(part)?;
+        }
         path.push(part);
     }
     Ok(path)
+}
+
+/// A name to be made in `dir`.
+fn new_name(dir: &Path, name: &str) -> Result<(), ApiError> {
+    shares::valid_name(name)?;
+    if crate::destname::refuses(dir, &[]) { crate::destname::check(name) } else { Ok(()) }
 }
 
 /// The NAS's own name: an address typed with it is a shared folder.
@@ -233,6 +243,12 @@ struct NewJob {
     /// sync: each member's two sides as compared
     #[serde(default)]
     expect: Vec<crate::jobs::protocol::Expect>,
+    /// sync: each member's path in dest, when the names differ
+    #[serde(default)]
+    into: Vec<String>,
+    /// perms: what changes
+    #[serde(default)]
+    mode: Option<crate::jobs::protocol::Mode>,
 }
 
 fn job_spec(shares: &[Share], conns: &[crate::remote::Conn], user: &str, body: &NewJob) -> Result<Spec, ApiError> {
@@ -259,12 +275,36 @@ fn job_spec(shares: &[Share], conns: &[crate::remote::Conn], user: &str, body: &
         }))
     };
     if body.op == Op::Sync {
-        if body.sources.len() != 1 || body.members.is_empty() {
+        if body.sources.len() != 1 || body.members.is_empty() || !(body.into.is_empty() || body.into.len() == body.members.len()) {
             return Err(ApiError::bad_request(t!("sincronizzazione non valida", "invalid synchronization")));
         }
         if body.sources.iter().chain(&body.dest).any(|p| crate::remote::split(p).is_some()) {
             return Err(ApiError::bad_request(t!("la sincronizzazione è tra cartelle del NAS", "synchronization is between folders of the NAS")));
         }
+    }
+    if body.op == Op::Perms {
+        // on the NAS a chmod would throw away the item's Windows permissions (ACL)
+        let sftp = |p: &String| crate::remote::split(p).and_then(Result::ok).is_some_and(|(id, _)| conns.iter().any(|c| c.id == id && c.kind == crate::remote::Kind::Sftp));
+        if !body.sources.iter().all(sftp) {
+            return Err(ApiError::bad_request(t!("i permessi si cambiano solo sui server SFTP", "permissions are changed on SFTP servers only")));
+        }
+        if !body.mode.is_some_and(|m| m.mask != 0 && m.mask <= 0o7777 && m.bits & !m.mask == 0) {
+            return Err(ApiError::bad_request("invalid mode"));
+        }
+    }
+    let mut exact = body.op == Op::Perms && !body.mode.is_some_and(|m| m.deep);
+    if matches!(body.op, Op::Copy | Op::Move) && !body.into.is_empty() {
+        if body.into.len() != body.sources.len() {
+            return Err(ApiError::bad_request("invalid names"));
+        }
+        body.into.iter().try_for_each(|n| shares::valid_name(n))?;
+        exact = true;
+    }
+    if body.op == Op::Delete && !body.expect.is_empty() {
+        if body.expect.len() != body.sources.len() {
+            return Err(ApiError::bad_request("invalid check"));
+        }
+        exact = true;
     }
     // one side reads all the sources: the NAS, or one server (a path of another side would
     // be read as a path of the first one's)
@@ -302,9 +342,10 @@ fn job_spec(shares: &[Share], conns: &[crate::remote::Conn], user: &str, body: &
         sources.push(r.real);
     }
     // a folder and things inside it (search results) would be done twice
-    let sources = crate::fsops::outermost(sources, crate::remote::split(&body.sources[0]).is_none());
+    // (not where each has something of its own: its permissions, its new name, its check)
+    let sources = if exact { sources } else { crate::fsops::outermost(sources, crate::remote::split(&body.sources[0]).is_none()) };
     let dest = match (&body.dest, body.op) {
-        (_, Op::Delete) => None,
+        (_, Op::Delete | Op::Perms) => None,
         (Some(d), _) if crate::remote::split(d).is_some() => {
             let (path, _) = remote_path(d).unwrap()?;
             if crate::remote::split(d).is_some_and(|r| r.is_ok_and(|(_, parts)| parts.is_empty())) {
@@ -355,6 +396,8 @@ fn job_spec(shares: &[Share], conns: &[crate::remote::Conn], user: &str, body: &
         password: body.password.clone(),
         members: body.members.iter().map(|m| valid_member(m)).collect::<Result<_, _>>()?,
         expect: body.expect.clone(),
+        into: body.into.iter().map(|m| valid_member(m)).collect::<Result<_, _>>()?,
+        mode: body.mode,
         remotes,
         pairs: Vec::new(),
         roots: Vec::new(),
@@ -555,7 +598,7 @@ fn as_user(req: &Request, out: &mut impl Write, user: &User, shares: &[Share], c
                 // folder uploads: the whole relative path, created as needed
                 std::fs::create_dir_all(nested(&dir, name)?)?;
             } else {
-                shares::valid_name(name)?;
+                new_name(&dir, name)?;
                 fsops::mkdir(&dir.join(name))?;
             }
             reply(out, &json!({ "ok": true }))
@@ -567,7 +610,7 @@ fn as_user(req: &Request, out: &mut impl Write, user: &User, shares: &[Share], c
                 return Err(ApiError::bad_request(t!("una cartella condivisa si rinomina dal Pannello di controllo", "a shared folder is renamed in Control Panel")));
             }
             let name = req.require("name")?;
-            shares::valid_name(name)?;
+            new_name(r.real.parent().unwrap_or(&r.real), name)?;
             let target = r.real.with_file_name(name);
             fsops::rename(&r.real, &target)?;
             reply(out, &json!({ "ok": true }))
@@ -710,7 +753,7 @@ fn as_user(req: &Request, out: &mut impl Write, user: &User, shares: &[Share], c
             method(req, "POST")?;
             let dir = path_param("dir")?;
             let name = req.require("name")?;
-            shares::valid_name(name)?;
+            new_name(&dir, name)?;
             reply(out, &transfer::upload(req, &dir, name)?)
         }
         "upload/abort" => {
@@ -756,10 +799,11 @@ fn as_user(req: &Request, out: &mut impl Write, user: &User, shares: &[Share], c
                 .filter_map(|n| {
                     let m = std::fs::symlink_metadata(dir.join(n)).ok()?;
                     use std::os::unix::fs::MetadataExt;
-                    Some(json!({ "name": n, "size": m.len(), "mtime": m.mtime(), "dir": m.is_dir() }))
+                    Some(json!({ "name": n, "size": m.len(), "mtime": m.mtime(), "dir": m.is_dir(), "ino": m.ino().to_string() }))
                 })
                 .collect();
-            reply(out, &json!({ "taken": taken }))
+            // the names of an upload are adapted before it starts (destname.js)
+            reply(out, &json!({ "taken": taken, "windows": crate::destname::refuses(&dir, &[]) }))
         }
         _ => Err(ApiError::not_found(format!("no route {}", req.route))),
     }

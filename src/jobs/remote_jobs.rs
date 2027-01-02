@@ -7,6 +7,8 @@
 //! connection.
 
 use std::cell::Cell;
+use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -14,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use super::{CHUNK, Cancelled, ConflictInfo, Decision, Engine, FileState, Leaving, Op, Pair, Policy, Seen, Side, Step, hold, in_use, part_name};
 use crate::fsops::describe;
+use crate::jobs::writeback::{Behind, Followed};
 use crate::remote::{self, Fs};
 
 /// What a copy needs to know of an item, on either side.
@@ -159,7 +162,7 @@ impl End {
                 let file = OpenOptions::new().write(true).create_new(true).mode(0o666).open(p)?;
                 // this live job's: another job copying the same name into the same folder leaves it
                 hold(&file);
-                Box::new(LocalWriter(file))
+                Box::new(LocalWriter(Followed(file, Behind::new())))
             }
             End::Remote(fs) => fs.writer(&parts(p), None)?,
         })
@@ -232,7 +235,7 @@ impl End {
     }
 }
 
-struct LocalWriter(File);
+struct LocalWriter(Followed);
 
 impl Write for LocalWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -245,7 +248,7 @@ impl Write for LocalWriter {
 
 impl remote::Writer for LocalWriter {
     fn finish(self: Box<Self>) -> io::Result<()> {
-        super::start_writing(&self.0);
+        super::start_writing(&self.0.0);
         Ok(())
     }
 }
@@ -311,6 +314,10 @@ impl Engine {
         match self.spec.op {
             Op::Copy | Op::Move => self.r_transfer(),
             Op::Delete => self.r_delete(),
+            Op::Perms => {
+                let Some(end) = self.spec.sources.first().cloned().and_then(|p| self.connect(&p)) else { return Ok(()) };
+                self.r_perms(&end)
+            }
             // nothing of an interrupted copy is cleaned on a server
             Op::Cleanup => Ok(()),
             Op::Compress | Op::Extract => {
@@ -384,8 +391,10 @@ impl Engine {
             self.p.files_total = sources.len() as u64;
             for s in sources {
                 self.checkpoint()?;
-                let Some(name) = s.file_name() else { continue };
-                let target = dest.join(name);
+                if s.file_name().is_none() {
+                    continue;
+                }
+                let target = dest.join(self.top_name(&s, &dest, |_| Vec::new()));
                 // there already: "overwrite" would remove the only copy
                 if s == target {
                     self.p.skipped += 1;
@@ -420,7 +429,10 @@ impl Engine {
         self.p.method = "copy".into();
         let result = (|| {
             for s in &slow {
-                let Some(name) = s.file_name().and_then(|n| n.to_str()).map(String::from) else { continue };
+                if s.file_name().is_none_or(|n| n.to_str().is_none()) {
+                    continue;
+                }
+                let name = self.top_name(s, &dest, |d| ends.src.list(d).unwrap_or_default().into_iter().map(|(n, _)| n).collect()).to_string_lossy().into_owned();
                 self.r_item(&ends, s, None, &dest, &name, moving, true)?;
             }
             Ok(())
@@ -486,6 +498,7 @@ impl Engine {
                 return Ok(());
             }
             let top = self.spec.roots.contains(&p.src);
+            self.adapt = self.adapts(&p.src, dest);
             self.r_item(ends, &p.src, None, dir, name, moving, top)
         });
         self.let_go(&|item| r_leave(ends, item));
@@ -568,8 +581,13 @@ impl Engine {
             }
             return Ok(());
         }
+        let renamed = self.renamed(src, OsStr::new(name));
+        let fresh = renamed && top && ends.dst.stat(&dest_dir.join(name)).is_err();
         self.r_item_in(ends, src, meta, dest_dir, name, moving, top)?;
-        self.settle(src, &dest_dir.join(name), mark);
+        let state = self.settle(src, &dest_dir.join(name), mark);
+        if renamed {
+            self.note_name(src, name, state, top.then_some(fresh));
+        }
         Ok(())
     }
 
@@ -628,7 +646,10 @@ impl Engine {
                     self.r_skip(meta);
                     return Ok(());
                 }
-                Decision::Rename(other) => target = other,
+                Decision::Rename(other) => {
+                    self.put_beside(src, &other);
+                    target = other;
+                }
                 Decision::Overwrite => {
                     if old.dir {
                         self.error_msg(src, t!("al suo posto c'è una cartella con lo stesso nome", "a folder with the same name is in its place"));
@@ -660,6 +681,9 @@ impl Engine {
         match self.r_file(ends, src, meta, &target, replace) {
             Ok(opened) => {
                 self.p.files_done += 1;
+                if !ends.dst.is_remote() {
+                    self.finished(src, &target);
+                }
                 if moving {
                     let (seen, nsec) = match opened {
                         Some((seen, part)) => (seen, Some(part)),
@@ -718,7 +742,10 @@ impl Engine {
                     self.r_skip_tree(ends, src);
                     return Ok(());
                 }
-                Decision::Rename(other) => target = other,
+                Decision::Rename(other) => {
+                    self.put_beside(src, &other);
+                    target = other;
+                }
                 Decision::Overwrite => {
                     if let Err(e) = ends.dst.remove(&target, false) {
                         self.error(src, &e);
@@ -757,8 +784,9 @@ impl Engine {
                 self.error_msg(&src.join(name), t!("il nome non è testo valido (UTF-8): non si può copiare su un server", "the name is not valid text (UTF-8): it cannot be copied to a server"));
             }
         }
+        let names = if self.adapt { crate::destname::fit_all(children.iter().map(|(n, _)| n.as_str())) } else { HashMap::new() };
         for (name, m) in children {
-            self.r_item(ends, &src.join(&name), Some(m), &target, &name, moving, false)?;
+            self.r_item(ends, &src.join(&name), Some(m), &target, names.get(&name).unwrap_or(&name), moving, false)?;
         }
         if created {
             ends.dst.set_mtime(&target, meta.mtime);
@@ -986,6 +1014,58 @@ impl Engine {
     }
 }
 
+/// An item whose permissions are to change: whether it is inside a folder picked and, for a
+/// folder left for after its contents, its mode.
+type Left = (PathBuf, bool, Option<u32>);
+
+impl Engine {
+    fn r_perms(&mut self, end: &End) -> Step<()> {
+        let (Some(change), End::Remote(server)) = (self.spec.mode, end) else { return Ok(()) };
+        self.p.phase = "perms".into();
+        let mut last = None;
+        // the next one is the last; a folder comes back once what is in it is done
+        let mut left: Vec<Left> = self.spec.sources.iter().rev().map(|p| (p.clone(), false, None)).collect();
+        while let Some((path, inner, known)) = left.pop() {
+            self.p.files_total = self.p.files_done + left.len() as u64 + 1;
+            self.p.current = self.display(&path);
+            self.checkpoint()?;
+            let at = parts(&path);
+            let mut deep = false;
+            let result = match known {
+                Some(old) => server.set_mode(&at, change.of(old, true, inner)),
+                None => server.mode(&at).and_then(|(old, kind)| {
+                    // a link has none of its own: they would be those of what it leads to
+                    if kind == 'l' {
+                        self.p.skipped += u64::from(!inner);
+                        return Ok(());
+                    }
+                    let new = change.of(old, kind == 'd', inner);
+                    deep = kind == 'd' && change.deep;
+                    // a folder its owner will not be able to enter: after what is in it
+                    if deep && new & 0o500 != 0o500 {
+                        left.push((path.clone(), inner, Some(old)));
+                        return Ok(());
+                    }
+                    if new == old { Ok(()) } else { server.set_mode(&at, new) }
+                }),
+            };
+            let after = left.last().is_some_and(|(p, ..)| *p == path);
+            let listed = if deep { end.list(&path) } else { Ok(Vec::new()) };
+            for e in [result.err(), listed.as_ref().err().map(|e| e.raw_os_error().map_or_else(|| io::Error::new(e.kind(), e.to_string()), io::Error::from_raw_os_error))].into_iter().flatten() {
+                if end.gone(&path, &e) {
+                    return Err(self.lost(&e));
+                }
+                self.error(&path, &e);
+                self.delete_failed(&path, &mut last);
+            }
+            left.extend(listed.unwrap_or_default().into_iter().rev().map(|(n, _)| (path.join(n), true, None)));
+            self.p.files_done += u64::from(!after);
+        }
+        self.p.files_total = self.p.files_done;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -1001,6 +1081,9 @@ mod tests {
         disk: Arc<Mutex<BTreeMap<Vec<String>, Vec<u8>>>>,
         dead: Arc<Mutex<bool>>,
         stuck: Arc<Mutex<bool>>,
+        /// permissions (644 and 755 when not here), and the changes in their order
+        modes: Arc<Mutex<BTreeMap<Vec<String>, u32>>>,
+        changes: Arc<Mutex<Vec<String>>>,
     }
 
     struct Out(Server, Vec<String>, Vec<u8>);
@@ -1106,6 +1189,20 @@ mod tests {
             None
         }
         fn set_mtime(&self, _: &[String], _: i64) {}
+        fn mode(&self, path: &[String]) -> io::Result<(u32, char)> {
+            let e = self.stat(path)?;
+            let kind = if e.name.starts_with("link") { 'l' } else { e.kind };
+            Ok((self.modes.lock().unwrap().get(path).copied().unwrap_or(if e.is_dir() { 0o755 } else { 0o644 }), kind))
+        }
+        fn set_mode(&self, path: &[String], mode: u32) -> io::Result<()> {
+            self.up()?;
+            if path.last().is_some_and(|n| n.starts_with("root")) {
+                return Err(remote::errno(libc::EACCES));
+            }
+            self.changes.lock().unwrap().push(format!("{} {mode:o}", path.join("/")));
+            self.modes.lock().unwrap().insert(path.to_vec(), mode);
+            Ok(())
+        }
     }
 
     fn server(files: &[(&str, &str)]) -> Server {
@@ -1122,6 +1219,43 @@ mod tests {
         let mut e = Engine::new(spec, Arc::new(super::super::Shared { state: Mutex::default(), wake: Condvar::new() }));
         let result = e.r_item(&ends, Path::new(src), None, Path::new(dest), "a.txt", true, false);
         (e, result)
+    }
+
+    fn perms(s: &Server, sources: &[&str], mask: u32, bits: u32, deep: bool) -> (Engine, Step<()>) {
+        let spec = serde_json::from_value(serde_json::json!({ "op": "perms", "sources": sources, "mode": { "mask": mask, "bits": bits, "deep": deep } })).unwrap();
+        let mut e = Engine::new(spec, Arc::new(super::super::Shared { state: Mutex::default(), wake: Condvar::new() }));
+        let result = e.r_perms(&End::Remote(Box::new(s.clone())));
+        (e, result)
+    }
+
+    #[test]
+    fn permissions_change_only_where_touched() {
+        let files = [("h/u/d/a.txt", ""), ("h/u/d/run.sh", ""), ("h/u/d/link.txt", ""), ("h/u/d/e/b.txt", "")];
+        let s = server(&files);
+        let at = |p: &str| p.split('/').map(String::from).collect::<Vec<_>>();
+        s.modes.lock().unwrap().insert(at("h/u/d/run.sh"), 0o700);
+        // the group writes and executes, all that is inside too: the text stays not executable
+        let (e, r) = perms(&s, &["/:a/h/u/d"], 0o030, 0o030, true);
+        assert!(r.is_ok());
+        assert_eq!((e.p.errors, e.p.files_done, e.p.files_total), (0, 6, 6));
+        assert_eq!(*s.changes.lock().unwrap(), ["h/u/d 775", "h/u/d/a.txt 664", "h/u/d/e 775", "h/u/d/e/b.txt 664", "h/u/d/run.sh 730"]);
+        // as it is already: nothing is written; a link picked is left alone
+        s.changes.lock().unwrap().clear();
+        let (e, _) = perms(&s, &["/:a/h/u/d/a.txt", "/:a/h/u/d/link.txt"], 0o020, 0o020, false);
+        assert!(s.changes.lock().unwrap().is_empty());
+        assert_eq!((e.p.skipped, e.p.files_done), (1, 2));
+    }
+
+    #[test]
+    fn a_folder_closes_after_what_is_in_it() {
+        let s = server(&[("h/u/d/a.txt", ""), ("h/u/d/root.txt", "")]);
+        let (e, r) = perms(&s, &["/:a/h/u/d"], 0o777, 0, true);
+        assert!(r.is_ok());
+        assert_eq!(*s.changes.lock().unwrap(), ["h/u/d/a.txt 0", "h/u/d 0"]);
+        // one refused does not stop the others
+        assert_eq!((e.p.errors, e.p.files_done, e.p.files_total), (1, 3, 3));
+        *s.dead.lock().unwrap() = true;
+        assert!(perms(&s, &["/:a/h/u/d"], 0o777, 0o755, true).1.is_err());
     }
 
     #[test]

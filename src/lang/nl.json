@@ -20,6 +20,7 @@
  "dai un nome alla connessione": "geef de verbinding een naam",
  "destinazione: {}": "bestemming: {}",
  "elemento non trovato nell'archivio": "item niet gevonden in het archief",
+ "il disco non è più collegato": "de schijf is niet meer aangesloten",
  "errore di lettura o scrittura del disco": "lees- of schrijffout op de schijf",
  "esiste già": "bestaat al",
  "esiste già un elemento con questo nome": "er bestaat al een item met deze naam",
@@ -129,5 +130,10 @@
  "l'elenco delle connessioni non si legge: {}": "de lijst met verbindingen is niet leesbaar: {}",
  "l'originale è cambiato durante lo spostamento: resta dov'è": "het origineel is tijdens het verplaatsen gewijzigd: het blijft waar het is",
  "non sostituito, e il file di prima è rimasto con il nome «{}»: {}": "niet vervangen, en het vorige bestand heet nu ‘{}’: {}",
- "è già in questa cartella, raggiunta per un'altra via: non spostato": "staat al in deze map, die via een andere weg is bereikt: niet verplaatst"
+ "è già in questa cartella, raggiunta per un'altra via: non spostato": "staat al in deze map, die via een andere weg is bereikt: niet verplaatst",
+ "il nome non può finire con un punto o uno spazio, né contenere caratteri di controllo": "de naam mag niet eindigen op een punt of spatie en geen besturingstekens bevatten",
+ "l'archivio contiene nomi che questo disco non accetta: copialo prima in una cartella del NAS": "het archief bevat namen die deze schijf niet accepteert: kopieer het eerst naar een map op de NAS",
+ "i permessi si cambiano solo sui server SFTP": "rechten kunnen alleen op SFTP-servers worden gewijzigd",
+ "il disco non ha scritto tutto: {}": "de schijf heeft niet alles weggeschreven: {}",
+ "è cambiato nel frattempo: resta dov'è": "intussen gewijzigd: blijft waar het is"
 }

@@ -20,6 +20,7 @@
  "dai un nome alla connessione": "dê um nome à ligação",
  "destinazione: {}": "destino: {}",
  "elemento non trovato nell'archivio": "item não encontrado no arquivo",
+ "il disco non è più collegato": "o disco já não está ligado",
  "errore di lettura o scrittura del disco": "erro de leitura ou escrita no disco",
  "esiste già": "já existe",
  "esiste già un elemento con questo nome": "já existe um item com este nome",
@@ -129,5 +130,10 @@
  "l'elenco delle connessioni non si legge: {}": "não é possível ler a lista de ligações: {}",
  "l'originale è cambiato durante lo spostamento: resta dov'è": "o original mudou durante a deslocação: fica onde está",
  "non sostituito, e il file di prima è rimasto con il nome «{}»: {}": "não substituído, e o ficheiro anterior ficou com o nome «{}»: {}",
- "è già in questa cartella, raggiunta per un'altra via: non spostato": "já está nesta pasta, alcançada por outro caminho: não movido"
+ "è già in questa cartella, raggiunta per un'altra via: non spostato": "já está nesta pasta, alcançada por outro caminho: não movido",
+ "il nome non può finire con un punto o uno spazio, né contenere caratteri di controllo": "o nome não pode terminar com um ponto ou um espaço, nem conter caracteres de controlo",
+ "l'archivio contiene nomi che questo disco non accetta: copialo prima in una cartella del NAS": "o arquivo contém nomes que este disco não aceita: copie-o primeiro para uma pasta do NAS",
+ "i permessi si cambiano solo sui server SFTP": "as permissões só se alteram em servidores SFTP",
+ "il disco non ha scritto tutto: {}": "o disco não escreveu tudo: {}",
+ "è cambiato nel frattempo: resta dov'è": "mudou entretanto: fica onde está"
 }

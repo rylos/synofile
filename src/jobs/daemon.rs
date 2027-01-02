@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use super::protocol::{Command, ConflictInfo, Event, Expect, FileState, Op, Pair, Policy, Progress, Spec, Status};
+use super::protocol::{Command, ConflictInfo, Event, Expect, FileState, Landed, Op, Pair, Policy, Progress, Spec, Status};
 use super::queue::Uses;
 use crate::identity::User;
 
@@ -116,6 +116,8 @@ pub struct Waits {
 
 struct Row {
     path: String,
+    /// the name it got, when not its own
+    to: String,
     size: u64,
     state: FileState,
     msg: String,
@@ -155,6 +157,9 @@ pub struct JobView {
     pub rows_more: u64,
     pub rows_rev: u64,
     pub waits: Option<Waits>,
+    /// the items picked that got another name
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub landed: Vec<Landed>,
 }
 
 struct Job {
@@ -339,6 +344,7 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
                 rows_more: 0,
                 rows_rev: 0,
                 waits: None,
+                landed: Vec::new(),
             };
             let uses = Uses::of(&spec);
             journal(&JournalEntry { id: new_id, user: user.clone(), spec: spec.without_secrets(), info: view.info.clone(), created: view.created });
@@ -389,13 +395,13 @@ fn handle(request: Request, jobs: &Jobs, new_id: u64) -> serde_json::Value {
             let Some(job) = list.iter().find(|j| j.view.id == id && j.owner.eq_ignore_ascii_case(&user)) else {
                 return serde_json::json!({ "error": t!("trasferimento inesistente", "no such transfer") });
             };
-            // [row, path, size, state, why, taken out]
+            // [row, path, size, state, why, taken out, new name]
             let rows: Vec<_> = job
                 .rows
                 .iter()
                 .enumerate()
                 .filter(|(_, r)| r.rev > since)
-                .map(|(i, r)| (i, r.path.clone(), r.size, r.state, r.msg.clone(), r.out))
+                .map(|(i, r)| (i, r.path.clone(), r.size, r.state, r.msg.clone(), r.out, r.to.clone()))
                 .collect();
             let (rev, total, more) = (job.view.rows_rev, job.rows.len(), job.view.rows_more);
             drop(list);
@@ -594,6 +600,8 @@ fn second_try(job: &Job) -> (Spec, Option<usize>) {
     spec.conflict = job.view.policy;
     match spec.op {
         Op::Copy | Op::Move => {
+            // the pairs say where each goes
+            spec.into.clear();
             if spec.roots.is_empty() {
                 spec.roots = std::mem::take(&mut spec.sources);
             }
@@ -603,12 +611,20 @@ fn second_try(job: &Job) -> (Spec, Option<usize>) {
         Op::Sync => {
             let root = spec.sources.first().cloned().unwrap_or_default();
             let seen: std::collections::HashMap<String, Expect> = spec.members.iter().cloned().zip(spec.expect.iter().copied()).collect();
-            spec.members = pairs.iter().filter_map(|p| Some(p.src.strip_prefix(&root).ok()?.to_str()?.to_string())).collect();
+            let dest = spec.dest.clone().unwrap_or_default();
+            let rel = |p: &std::path::Path, top: &std::path::Path| Some(p.strip_prefix(top).ok()?.to_str()?.to_string());
+            (spec.members, spec.into) = pairs.iter().filter_map(|p| Some((rel(&p.src, &root)?, rel(&p.dst, &dest)?))).unzip();
             // inside a folder that was missing on the other side nothing was
             // there: what appeared since is not replaced
             spec.expect = spec.members.iter().map(|m| seen.get(m).copied().unwrap_or_default()).collect();
         }
-        _ => spec.sources = pairs.into_iter().map(|p| p.src).collect(),
+        _ => {
+            let seen: std::collections::HashMap<PathBuf, Expect> = spec.sources.iter().cloned().zip(spec.expect.iter().copied()).collect();
+            spec.sources = pairs.into_iter().map(|p| p.src).collect();
+            if !seen.is_empty() {
+                spec.expect = spec.sources.iter().map(|s| seen.get(s).copied().unwrap_or_default()).collect();
+            }
+        }
     }
     (spec, Some(n))
 }
@@ -805,7 +821,7 @@ fn follow(jobs: &Jobs, id: u64, stdout: std::process::ChildStdout) {
             Event::Files { rows, more } => {
                 job.view.rows_rev += 1;
                 let rev = job.view.rows_rev;
-                job.rows.extend(rows.into_iter().map(|(path, size)| Row { path, size, state: FileState::Waiting, msg: String::new(), out: false, rev }));
+                job.rows.extend(rows.into_iter().map(|(path, size)| Row { path, to: String::new(), size, state: FileState::Waiting, msg: String::new(), out: false, rev }));
                 job.view.rows = job.rows.len();
                 job.view.rows_more = more;
             }
@@ -815,6 +831,9 @@ fn follow(jobs: &Jobs, id: u64, stdout: std::process::ChildStdout) {
                 for c in set {
                     if let Some(r) = job.rows.get_mut(c.i as usize) {
                         (r.state, r.msg, r.rev) = (c.s, c.msg, rev);
+                        if !c.to.is_empty() {
+                            r.to = c.to;
+                        }
                     }
                 }
             }
@@ -822,6 +841,11 @@ fn follow(jobs: &Jobs, id: u64, stdout: std::process::ChildStdout) {
                 if job.again.len() < MAX_AGAIN {
                     job.again.push(pair);
                     job.view.again = job.again.len();
+                }
+            }
+            Event::Landed(item) => {
+                if job.view.landed.len() < MAX_AGAIN {
+                    job.view.landed.push(item);
                 }
             }
             Event::Error { path, msg } => {
@@ -1026,6 +1050,7 @@ fn interrupted(e: JournalEntry, cleaning: bool) -> Job {
         rows_more: 0,
         rows_rev: 0,
         waits: None,
+        landed: Vec::new(),
     };
     let mut job = Job {
         view,

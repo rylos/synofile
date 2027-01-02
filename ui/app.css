@@ -1264,3 +1264,12 @@ dialog.dlg.perm-dlg { max-width: min(94vw, 820px); height: min(620px, 92vh); ove
 .about-row-link span { flex: 1; min-width: 0; }
 .about-row-link > svg:last-child { width: 14px; height: 14px; }
 .about-row-link:hover span { text-decoration: underline; }
+
+/* permissions of items on a server */
+.modes { border-collapse: collapse; margin-bottom: 10px; }
+.modes th { font-weight: 600; text-align: left; padding: 5px 18px 5px 0; }
+.modes td { padding: 5px 18px 5px 0; }
+.modes td label { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px; }
+.modes input { accent-color: var(--accent); width: 15px; height: 15px; }
+.modes-octal { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; }
+.modes-octal .octal { width: 72px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); font: 13px var(--mono); }

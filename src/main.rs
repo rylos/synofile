@@ -14,6 +14,7 @@ mod caps;
 mod cgi;
 mod checksum;
 mod compare;
+mod destname;
 mod dupes;
 mod edit;
 mod fsops;

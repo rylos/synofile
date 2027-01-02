@@ -162,6 +162,16 @@ pub trait Fs: Send {
     /// free and total bytes where `path` is
     fn space(&self, path: &[String]) -> Option<(u64, u64)>;
     fn set_mtime(&self, path: &[String], mtime: i64);
+    /// The permissions of the item itself and its kind (d, f, l): an error where the server
+    /// does not tell them, never a guess.
+    fn mode(&self, path: &[String]) -> io::Result<(u32, char)> {
+        let _ = path;
+        Err(errno(libc::EOPNOTSUPP))
+    }
+    fn set_mode(&self, path: &[String], mode: u32) -> io::Result<()> {
+        let _ = (path, mode);
+        Err(errno(libc::EOPNOTSUPP))
+    }
     /// whether a path names the server itself (SMB: the list of shares)
     fn is_top(&self, path: &[String]) -> bool {
         let _ = path;
@@ -219,13 +229,15 @@ pub fn is_remote(path: &Path) -> bool {
     path.as_os_str().as_encoded_bytes().starts_with(b"/:")
 }
 
-/// A name valid on Windows servers too.
-pub fn valid_name(name: &str) -> Result<(), ApiError> {
+/// A name to be made on a server: a Windows one refuses some.
+pub fn valid_name(kind: Kind, name: &str) -> Result<(), ApiError> {
     crate::shares::valid_name(name)?;
-    if name.contains(['\\', ':', '*', '?', '"', '<', '>', '|']) {
-        return Err(ApiError::bad_request(t!("il nome non può contenere \\ : * ? \" < > |", "the name cannot contain \\ : * ? \" < > |")));
+    match kind {
+        Kind::Smb => crate::destname::check(name),
+        // no path of ours can name it afterwards (`split`)
+        Kind::Sftp if name.contains('\\') => Err(ApiError::bad_request(t!("nome non valido", "invalid name"))),
+        Kind::Sftp => Ok(()),
     }
-    Ok(())
 }
 
 // ---- the store ----

@@ -51,7 +51,8 @@ Ten languages, following DSM.
   at once with a preview (F2); folders that open in place in the details
   view (→ / ←); a flat view of every file under a folder
   (Ctrl+Shift+F); select by pattern (`+` / `-`) or the differences between
-  the two panes; undo (Ctrl+Z) of renames, new folders, moves and copies;
+  the two panes; undo (Ctrl+Z) and redo (Ctrl+Y) of renames, new folders, moves
+  and copies;
   a folder tree in the sidebar; checksums (SHA-256, SHA-1, MD5, XXH128) in
   the info panel; a duplicate finder by contents; and synchronization of
   the two panes' folders (update, mirror or both ways), with every change

@@ -9,7 +9,7 @@ import { baseName, parentOf, joinPath } from "./format.js";
 import { svg } from "./icons.js";
 import { $, toast } from "./ui.js";
 import * as transfers from "./transfers.js";
-import { initUndo } from "./undo.js";
+import { initUndo, jobFinished } from "./undo.js";
 import { openSettings } from "./settings.js";
 import { moveFolderIcons } from "./iconpick.js";
 import { tabMethods } from "./tabs.js";
@@ -202,6 +202,7 @@ class App {
   }
 
   refreshAfter(job) {
+    jobFinished(job);
     if (job.op === "move" && job.state === "done" && !job.progress.errors) for (const p of job.info.sources) moveFolderIcons(p, joinPath(job.info.dest, baseName(p)));
     const dirs = new Set(job.info.sources.map(parentOf));
     // a deletion fills or empties a bin: the share's top shows which
@@ -209,6 +210,8 @@ class App {
     if (job.info.dest) dirs.add(job.info.dest);
     // a synchronization wrote anywhere under its destination
     if (job.op === "sync") for (const p of this.allPanes()) if (p.path.startsWith(job.info.dest + "/")) dirs.add(p.path);
+    // permissions may have changed in all that the folders hold
+    if (job.op === "perms") for (const p of this.allPanes()) if (job.info.sources.some((s) => p.path === s || p.path.startsWith(s + "/"))) dirs.add(p.path);
     this.refreshFolders([...dirs]);
     this.loadShares();
   }

@@ -33,7 +33,10 @@ const OP = {
   compress: { icon: "archive", running: "Compressione in corso", done: "Archivio creato", noun: "Compressione" },
   extract: { icon: "archive", running: "Estrazione in corso", done: "Estrazione completata", noun: "Estrazione" },
   sync: { icon: "refresh", running: "Sincronizzazione in corso", done: "Sincronizzazione completata", noun: "Sincronizzazione" },
+  perms: { icon: "shield", running: "Cambio dei permessi in corso", done: "Permessi cambiati", noun: "Permessi" },
 };
+/** Jobs that count items and move no data. */
+const noBytes = (j) => j.op === "delete" || j.op === "perms";
 const STATE = {
   queued: "in coda", running: "in corso", paused: "in pausa", conflict: "da decidere",
   done: "completato", failed: "non riuscito", cancelled: "annullato",
@@ -42,6 +45,7 @@ const PHASES = {
   copy: [["scan", "Analisi"], ["copy", "Copia"], ["verify", "Verifica"], ["end", "Fine"]],
   move: [["scan", "Analisi"], ["move", "Spostamento"], ["verify", "Verifica"], ["end", "Fine"]],
   delete: [["scan", "Conteggio"], ["delete", "Eliminazione"], ["end", "Fine"]],
+  perms: [["perms", "Permessi"], ["end", "Fine"]],
   upload: [["copy", "Trasmissione"], ["end", "Fine"]],
   compress: [["scan", "Analisi"], ["compress", "Compressione"], ["end", "Fine"]],
   extract: [["extract", "Estrazione"], ["end", "Fine"]],
@@ -116,6 +120,7 @@ function route(job) {
   const first = job.info.sources.length ? parentOf(job.info.sources[0]) : "";
   const from = job.info.sources.some((s) => parentOf(s) !== first) ? t("più cartelle") : show(first);
   if (job.op === "delete") return { from, to: job.info.permanent ? t("eliminazione definitiva") : t("Cestino") };
+  if (job.op === "perms") return { from, to: t("Permessi") };
   if (job.op === "upload") return { from: t("questo computer"), to: show(job.info.dest) };
   if (job.op === "extract" || job.op === "sync") return { from: show(job.info.sources[0]), to: show(job.info.dest) };
   return { from, to: show(job.info.dest) };
@@ -137,8 +142,8 @@ function pctText(pct, done) {
 /** Everything the views show, worked out once per update. */
 export function stats(job) {
   const p = job.progress;
-  const verify = job.verify && job.op !== "delete";
-  const byBytes = p.bytes_total > 0 && job.op !== "delete";
+  const verify = job.verify && !noBytes(job);
+  const byBytes = p.bytes_total > 0 && !noBytes(job);
   const totalWork = byBytes ? p.bytes_total * (verify ? 2 : 1) : p.files_total;
   const doneWork = byBytes ? p.bytes_done + (verify ? p.verify_bytes + (p.verify_skip || 0) : 0) : p.files_done;
   let pct = totalWork > 0 ? Math.min(1, doneWork / totalWork) : job.state === "done" ? 1 : 0;
@@ -178,7 +183,7 @@ export function stats(job) {
 function stillFor(job) {
   const p = job.progress;
   const s = job.samples;
-  if (job.state !== "running" || job.source === "local" || job._sampleAge === undefined || p.scanning || p.step || !p.bytes_total || job.op === "delete" || !s.length) return 0;
+  if (job.state !== "running" || job.source === "local" || job._sampleAge === undefined || p.scanning || p.step || !p.bytes_total || noBytes(job) || !s.length) return 0;
   let k = s.length - 1;
   const same = (a, b) => a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
   // not past a pause: it moved nothing because it was asked to
@@ -205,12 +210,14 @@ function phaseText(job, st) {
   if (job.state === "conflict") return [t("In attesa di una tua scelta"), ""];
   if (job.state !== "running") return ["", ""];
   if (p.scanning) return [t("Conteggio di file e cartelle…"), ""];
+  if (p.step === "device") return [t("Scrittura sul dispositivo…"), ""];
   if (p.step === "flush") return [t("Attesa delle ultime scritture sul disco"), ""];
   const next = job.op === "move" && p.method === "copy"
     ? st.verify ? t("Di ogni file: copia, verifica, poi via l'originale") : t("Di ogni file: copia, poi via l'originale")
     : "";
   if (p.phase === "verify") return [t("Rilettura della copia: è uguale all'originale?"), next];
   if (job.op === "delete") return [p.method === "recycle" ? t("Spostamento nel Cestino") : t("Eliminazione definitiva"), ""];
+  if (job.op === "perms") return [t("Cambio dei permessi in corso"), ""];
   if (job.op === "upload") return [t("Invio al NAS"), ""];
   if (job.op === "compress") return [t("Compressione nell'archivio"), ""];
   if (job.op === "extract") return [t("Estrazione dall'archivio"), ""];
@@ -447,7 +454,7 @@ export async function start(request) {
     nudgeTray();
     since = Math.max(0, since - 1);
     await poll();
-    if (prefs.openDialog && request.op !== "delete") openDialog(id);
+    if (prefs.openDialog && !noBytes(request)) openDialog(id);
     return id;
   } catch (e) {
     errorToast(e);
@@ -999,6 +1006,7 @@ class JobDialog {
     if (st.verify && st.byBytes) notes.push(t("verificati {a} di {b}", { a: size(p.verify_bytes), b: size(p.bytes_total - (p.verify_skip || 0)) }));
     if (p.instant) notes.push(t("{n} senza copiare dati (reflink o rinomina)", { n: int(p.instant) }));
     if (p.skipped) notes.push(t("{n} saltati", { n: int(p.skipped) }));
+    if (p.adapted) notes.push(count(p.adapted, "nome adattato al disco", "nomi adattati al disco", int));
     $(".sub-r", d).textContent = notes.join(" · ");
 
     const warn = notices(job, st);
@@ -1073,7 +1081,7 @@ class JobDialog {
     // buttons (the browser drops the focus of a button as it hides it: noted first)
     const focused = document.activeElement;
     // in a conflict the job waits for an answer, and the NAS pauses only a running job
-    $(".b-pause", d).hidden = finished(job) || job.state === "queued" || job.state === "conflict" || (job.op === "delete" && job.source !== "local");
+    $(".b-pause", d).hidden = finished(job) || job.state === "queued" || job.state === "conflict" || (noBytes(job) && job.source !== "local");
     setHTML($(".b-pause", d), job.state === "paused" ? `${svg("play")} ${t("Riprendi")}` : `${svg("pause")} ${t("Pausa")}`);
     $(".b-cancel", d).hidden = finished(job);
     $(".b-start", d).hidden = job.state !== "queued" || job.source === "local";
@@ -1084,7 +1092,7 @@ class JobDialog {
     const part = job.again > 0 && job.state === "done";
     setHTML($(".b-retry", d), `${svg("refresh")} ${part ? t("Riprova i non riusciti ({n})", { n: int(job.again) }) : t("Riprova")}`);
     // no speed limit for uploads from this computer: the browser sends as fast as it can
-    const noLimit = job.op === "delete" || job.source === "local";
+    const noLimit = noBytes(job) || job.source === "local";
     $(".xf-foot .left", d).style.visibility = finished(job) ? "hidden" : "visible";
     $(".xf-foot .lim", d).hidden = $(".limit", d).hidden = noLimit;
     const sel = $(".limit", d);
@@ -1096,7 +1104,7 @@ class JobDialog {
     // a button that went away with the focus on it (Cancel, at the end) leaves it to Close
     if (focused !== d && d.contains(focused) && !focused.offsetParent) ($(".b-close:not([hidden])", d) || d).focus();
     $(".axis-toggle", d).textContent = this.axis === "progress" ? t("asse: avanzamento") : t("asse: tempo");
-    this.chartBox.hidden = job.op === "delete" && !st.byBytes && job.samples.length < 3;
+    this.chartBox.hidden = noBytes(job) && !st.byBytes && job.samples.length < 3;
     this.draw();
   }
 
@@ -1213,8 +1221,8 @@ class JobDialog {
       this.asking = true;
       try {
         const got = await api.jobFiles(job.id, this.rowsRev);
-        for (const [i, path, bytes, state, msg, out] of got.rows || []) {
-          this.rows[i] = { path, bytes, state, msg, out };
+        for (const [i, path, bytes, state, msg, out, to] of got.rows || []) {
+          this.rows[i] = { path: to ? `${path} → ${to}` : path, bytes, state, msg, out };
           if (state === "running") this.at = i;
         }
         this.rowsRev = got.rev ?? this.rowsRev;

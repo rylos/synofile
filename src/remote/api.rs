@@ -314,12 +314,12 @@ fn route(req: &Request, out: &mut impl Write, conns: &[Conn], vpath: &str) -> Re
         }
         "mkdir" => {
             post(req)?;
-            let (_, fs, parts) = open(conns, vpath)?;
+            let (conn, fs, parts) = open(conns, vpath)?;
             let name = req.require("name")?;
             if req.param("parents") == Some("1") {
                 let mut path = parts;
                 for part in name.split('/') {
-                    super::valid_name(part)?;
+                    super::valid_name(conn.kind, part)?;
                     path.push(part.to_string());
                     match fs.mkdir(&path) {
                         Err(e) if e.raw_os_error() != Some(libc::EEXIST) => return Err(e.into()),
@@ -327,7 +327,7 @@ fn route(req: &Request, out: &mut impl Write, conns: &[Conn], vpath: &str) -> Re
                     }
                 }
             } else {
-                super::valid_name(name)?;
+                super::valid_name(conn.kind, name)?;
                 let mut path = parts;
                 path.push(name.to_string());
                 fs.mkdir(&path).map_err(|e| {
@@ -343,7 +343,7 @@ fn route(req: &Request, out: &mut impl Write, conns: &[Conn], vpath: &str) -> Re
                 return Err(ApiError::bad_request(t!("questo si rinomina sul server", "this is renamed on the server")));
             }
             let name = req.require("name")?;
-            super::valid_name(name)?;
+            super::valid_name(conn.kind, name)?;
             let mut to = parts.clone();
             *to.last_mut().unwrap() = name.to_string();
             fs.rename(&parts, &to)?;
@@ -351,7 +351,7 @@ fn route(req: &Request, out: &mut impl Write, conns: &[Conn], vpath: &str) -> Re
         }
         "exists" => {
             post(req)?;
-            let (_, fs, parts) = open(conns, vpath)?;
+            let (conn, fs, parts) = open(conns, vpath)?;
             let names: Vec<String> = req.json()?;
             // one listing answers for every name
             let here: Vec<Entry> = fs.list(&parts).unwrap_or_default();
@@ -360,22 +360,22 @@ fn route(req: &Request, out: &mut impl Write, conns: &[Conn], vpath: &str) -> Re
                 .filter_map(|n| here.iter().find(|e| e.name == *n))
                 .map(|e| json!({ "name": e.name, "size": e.size, "mtime": e.mtime, "dir": e.is_dir() }))
                 .collect();
-            reply(out, &json!({ "taken": taken }))
+            reply(out, &json!({ "taken": taken, "windows": conn.kind == Kind::Smb }))
         }
         "upload" => {
             post(req)?;
-            let (_, fs, dir) = open(conns, vpath)?;
+            let (conn, fs, dir) = open(conns, vpath)?;
             let name = req.require("name")?;
-            super::valid_name(name)?;
+            super::valid_name(conn.kind, name)?;
             let up = transfer::Upload::from_request(req)?;
             let mut store = RemoteUpload::new(fs.as_ref(), &dir, name, &up.id);
             reply(out, &transfer::receive(&mut store, &up, &mut crate::cgi::body())?)
         }
         "upload/abort" => {
             post(req)?;
-            let (_, fs, dir) = open(conns, vpath)?;
+            let (conn, fs, dir) = open(conns, vpath)?;
             let name = req.require("name")?;
-            super::valid_name(name)?;
+            super::valid_name(conn.kind, name)?;
             let id = transfer::upload_id(req)?;
             RemoteUpload::new(fs.as_ref(), &dir, name, &id).remove_part();
             reply(out, &json!({ "ok": true }))

@@ -1221,6 +1221,8 @@ export class Pane {
       input.replaceWith(this.crumbsEl);
       this.renderCrumbs();
       // \\server\share, smb://, sftp://, /volume1/share…: the app knows where they go
+      // (the keyboard goes back to the files: the field it was in is gone)
+      if (go) this.focus();
       if (go && input.value.trim()) this.app.goAddress(input.value.trim(), this);
     };
     input.onkeydown = (e) => {

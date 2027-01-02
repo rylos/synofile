@@ -1,3 +1,11 @@
+v0.9.32
+- NEW — Copies to a USB disk or a memory card end only when the disk really has them: while the last of it is written the window says "Writing to the device…", and then the disk can be taken out. A file the disk did not take is reported, and in a move its original stays.
+- NEW — Redo (Ctrl+Y or Ctrl+Shift+Z, and the ⋯ menu): does again what Undo took back, for renames, new folders, moves and copies.
+- NEW — Names that Windows disks and servers refuse: copied, moved, extracted, synchronized or uploaded to exFAT, FAT, NTFS or an SMB server, "film 02:11.mkv" becomes "film 02_11.mkv" instead of failing. The transfer window lists the names changed, and undoing a move gives the original name back.
+- NEW — Permissions on SFTP servers: read, write and execute for owner, group and others, or as a number, also for everything inside a folder (right click › Permissions…). On the NAS they are still only shown: changing them there would remove Synology's own (ACL).
+- Undoing a copy deletes only what is still as it was copied: a file changed since stays.
+- After Ctrl+L and Enter the keyboard works in the list again. A disk taken out during a transfer is called by its name, not by an error number.
+
 v0.9.31
 - NEW — Simplified Chinese, translated by wgcxl: it follows DSM's language, like the others. Dates are written the Chinese way, from the year down.
 
